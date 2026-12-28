@@ -3,6 +3,9 @@
 source "${LIB_DIR}/protection.sh"
 
 screen_preset_load() {
+    # Consent from an earlier visit must not skip a configuration started fresh
+    unset _PRESET_SKIP_TO_USER
+
     local choice
     choice=$(dialog_menu "Load Preset" \
         "skip"   "Start fresh configuration" \
@@ -62,7 +65,7 @@ screen_preset_load() {
 _preset_ask_skip() {
     local skip_rc=0
     dialog_yesno "Preset Loaded" \
-        "Preset loaded successfully.\n\nSkip to summary? (You'll still select disk.)\n\nChoose 'No' to review all settings." \
+        "Preset loaded successfully.\n\nSkip to summary? (You'll still select the disk, and set\nthe user and passwords if the preset has none.)\n\nChoose 'No' to review all settings." \
         || skip_rc=$?
     if [[ ${skip_rc} -eq 0 ]]; then
         _PRESET_SKIP_TO_USER=1

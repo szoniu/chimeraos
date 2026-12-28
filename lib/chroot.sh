@@ -120,7 +120,10 @@ copy_installer_to_chroot() {
     mkdir -p "${dest}"
 
     cp -a "${SCRIPT_DIR}/"* "${dest}/"
-    cp "${CONFIG_FILE}" "${dest}/$(basename "${CONFIG_FILE}")"
+    # Write the CURRENT config, not a copy of CONFIG_FILE: the wizard saved that
+    # one before partitioning, and config_load in the chroot would roll back
+    # whatever the disk phase has settled since.
+    config_save "${dest}/$(basename "${CONFIG_FILE}")"
 
     chmod +x "${dest}/install.sh" "${dest}/configure.sh"
 
