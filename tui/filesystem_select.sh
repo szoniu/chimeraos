@@ -12,6 +12,22 @@ screen_filesystem_select() {
             export FILESYSTEM
             einfo "Auto-detected filesystem: ${FILESYSTEM} on ${ROOT_PARTITION}"
 
+            # The partition is the user's: ask before creating anything on it
+            if [[ "${FILESYSTEM}" == "btrfs" ]]; then
+                BTRFS_SUBVOLUMES=""
+                if dialog_yesno "Btrfs Subvolumes" \
+                    "Detected btrfs on ${ROOT_PARTITION}.\n\n\
+Create default subvolumes?\n\n\
+  @           -> /\n\
+  @home       -> /home\n\
+  @var-log    -> /var/log\n\
+  @snapshots  -> /.snapshots\n\n\
+Select No to skip subvolume creation. An existing @ is still used."; then
+                    BTRFS_SUBVOLUMES="${BTRFS_DEFAULT_SUBVOLUMES}"
+                fi
+                export BTRFS_SUBVOLUMES
+            fi
+
             # Skip LUKS for manual (already set up or not)
             LUKS_ENABLED="${LUKS_ENABLED:-no}"
             export LUKS_ENABLED
