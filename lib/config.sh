@@ -79,6 +79,16 @@ config_load() {
     source "${safe_file}"
     rm -f "${safe_file}"
 
+    # A btrfs config that never set a layout (a hand-written preset, or the preset
+    # skip jumping over the filesystem screen) would reach mount_filesystems with
+    # no subvolumes and fail on `mount -o subvol=@` right after mkfs. Unset means
+    # "never chosen", so take the default; an explicit empty value is kept.
+    if [[ "${FILESYSTEM:-}" == "btrfs" && -z "${BTRFS_SUBVOLUMES+x}" ]]; then
+        BTRFS_SUBVOLUMES="${BTRFS_DEFAULT_SUBVOLUMES}"
+        export BTRFS_SUBVOLUMES
+        einfo "No btrfs subvolume layout in ${file} — using the default"
+    fi
+
     einfo "Configuration loaded from ${file}"
 }
 
@@ -135,7 +145,7 @@ validate_config() {
     # --- Required variables (must be non-empty) ---
     local -a required=(
         TARGET_DISK FILESYSTEM HOSTNAME TIMEZONE
-        KERNEL_TYPE GPU_VENDOR USERNAME ROOT_PASSWORD_HASH USER_PASSWORD_HASH
+        KERNEL_TYPE GPU_VENDOR "${ACCOUNT_VARS[@]}"
     )
     local var
     for var in "${required[@]}"; do

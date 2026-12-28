@@ -153,7 +153,11 @@ _generate_fstab_manual() {
         if [[ -n "${root_uuid}" ]]; then
             case "${fs}" in
                 btrfs)
-                    echo "UUID=${root_uuid}   /             btrfs   subvol=@,compress=zstd,noatime,defaults  0 1"
+                    local root_opts="compress=zstd,noatime,defaults"
+                    if btrfs_root_on_subvolume; then
+                        root_opts="subvol=@,${root_opts}"
+                    fi
+                    echo "UUID=${root_uuid}   /             btrfs   ${root_opts}  0 1"
                     if [[ -n "${BTRFS_SUBVOLUMES:-}" ]]; then
                         local IFS=':'
                         local -a parts

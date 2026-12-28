@@ -43,7 +43,7 @@ screen_filesystem_select() {
 
     # Btrfs subvolumes configuration
     if [[ "${FILESYSTEM}" == "btrfs" ]]; then
-        BTRFS_SUBVOLUMES="@:/:@home:/home:@var-log:/var/log:@snapshots:/.snapshots"
+        BTRFS_SUBVOLUMES="${BTRFS_DEFAULT_SUBVOLUMES}"
 
         dialog_yesno "Btrfs Subvolumes" \
             "The following btrfs subvolumes will be created:\n\n\

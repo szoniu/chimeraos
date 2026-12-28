@@ -73,7 +73,7 @@ data/
 
 presets/                — desktop-amd.conf, desktop-intel.conf, desktop-nvidia-open.conf
 hooks/                  — *.sh.example
-tests/                  — test_config, test_disk, test_infer_config, test_multiboot, test_shrink, shellcheck
+tests/                  — test_config, test_disk, test_infer_config, test_multiboot, test_preset_wizard, test_shrink, shellcheck
 ```
 
 ### Kluczowe moduly
@@ -216,6 +216,15 @@ Obsługa locale i pakietów językowych:
 - KDE: instalacja pakietów językowych (`kde-l10n-*`)
 - Plasma: konfiguracja języka w `kdeglobals`
 
+## Kreator, btrfs i dysk — pułapki
+
+- **Przeskok presetu staje na `screen_user_config`**, gdy brakuje czegoś z `ACCOUNT_VARS` (`lib/constants.sh`), a potem idzie na podsumowanie. Wstecz z tego ekranu kończy przeskok.
+- **Droga wstecz omija `screen_preset_save`** (`run_wizard`): „No” wracało tam na podsumowanie z błędami. Samo Esc nie wystarcza, bo whiptail 0.52.24 go nie obsługuje. Kody `dialog_yesno`: „No” 1, Esc 128 (gum) albo 255 (dialog).
+- **Ekran nie może zgubić wartości z presetu:** zaznaczenia i podpowiedzi bierz ze zmiennej, nie ze stałej.
+- **gum dzieli `--selected` po przecinkach** — w opisach poprzedza je `\,`.
+- **`BTRFS_SUBVOLUMES`: brak zmiennej = układ domyślny (uzupełnia `config_load`), jawnie pusta = bez subwolumenów.** `mount_filesystems` rozpoznaje istniejące `@` i zapisuje je jako `@:/`. O położenie roota pytaj tylko `btrfs_root_on_subvolume()` (`lib/utils.sh`). Chroot dostaje wynik `config_save`, nie kopię `CONFIG_FILE` sprzed partycjonowania.
+- **Czekanie na węzły jest w pętli `disk_execute_plan`, zaraz po `sfdisk`**, nie po niej: `mkfs` to następna pozycja tej samej listy. `/dev/mapper/*` jest pomijane, bo kontener otwiera się później; czekana jest `LUKS_PARTITION`.
+
 ## Testy
 
 ```bash
@@ -224,6 +233,7 @@ bash tests/test_disk.sh            # Disk planning
 bash tests/test_infer_config.sh    # Config inference from installed system
 bash tests/test_multiboot.sh       # Multi-OS detection + dual-boot
 bash tests/test_shrink.sh          # Partition shrink wizard
+bash tests/test_preset_wizard.sh   # Kreator po presecie: przeskok, droga wstecz, pakiety, btrfs, czekanie po sfdisk
 ```
 
 ## Jak dodawac opcje

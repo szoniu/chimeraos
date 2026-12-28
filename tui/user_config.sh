@@ -78,15 +78,18 @@ screen_user_config() {
     export USER_PASSWORD_HASH
 
     # Groups
+    # Groups from a preset (or an earlier visit) win over the defaults
+    local groups_now=",${USER_GROUPS:-wheel,audio,video,input,plugdev},"
+    _group_state() { [[ "${groups_now}" == *",$1,"* ]] && echo "on" || echo "off"; }
     local groups
     groups=$(dialog_checklist "User Groups" \
-        "wheel"   "Administrator (doas/sudo)" "on" \
-        "audio"   "Audio devices"             "on" \
-        "video"   "Video devices"             "on" \
-        "input"   "Input devices"             "on" \
-        "plugdev" "Removable devices"         "on" \
-        "kvm"     "Virtual machines"          "off" \
-        "docker"  "Docker containers"         "off") \
+        "wheel"   "Administrator (doas/sudo)" "$(_group_state wheel)" \
+        "audio"   "Audio devices"             "$(_group_state audio)" \
+        "video"   "Video devices"             "$(_group_state video)" \
+        "input"   "Input devices"             "$(_group_state input)" \
+        "plugdev" "Removable devices"         "$(_group_state plugdev)" \
+        "kvm"     "Virtual machines"          "$(_group_state kvm)" \
+        "docker"  "Docker containers"         "$(_group_state docker)") \
         || return "${TUI_BACK}"
 
     # Convert quoted list to comma-separated

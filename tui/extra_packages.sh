@@ -99,7 +99,7 @@ screen_extra_packages() {
     local more_pkgs
     more_pkgs=$(dialog_inputbox "Additional Packages" \
         "Enter any additional apk packages (space-separated):\n\nLeave blank to skip." \
-        "${_preset_extra}") || true
+        "${_preset_extra}") || return "${TUI_BACK}"
 
     if [[ -n "${more_pkgs}" ]]; then
         local p
