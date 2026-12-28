@@ -109,7 +109,6 @@ screen_progress() {
 
     # Restore terminal echo (was disabled for gum TUI)
     stty echo </dev/tty 2>/dev/null || true
-    _GUM_ECHO_OFF=0
     # Flush accumulated terminal responses from the wizard session
     sleep 0.3
     dd if=/dev/tty of=/dev/null bs=4096 count=100 iflag=nonblock 2>/dev/null || true

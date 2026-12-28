@@ -65,8 +65,7 @@ source "${DATA_DIR}/gpu_database.sh"
 cleanup() {
     local rc=$?
 
-    # Restore terminal echo (gum backend disables it)
-    stty echo 2>/dev/null || true
+    restore_terminal
 
     # Restore stderr if it was redirected to log file (fd 4 saved by screen_progress)
     if { true >&4; } 2>/dev/null; then
