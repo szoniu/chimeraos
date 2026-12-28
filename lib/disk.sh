@@ -134,13 +134,13 @@ disk_plan_auto() {
 }
 
 # _disk_plan_dualboot_root — queue LUKS (if enabled) and mkfs for ROOT_PARTITION
-# $1 = "new" when the partition was created a moment ago
 _disk_plan_dualboot_root() {
     # LUKS goes between partitioning and mkfs: the filesystem is created inside
     # the container, not on the bare partition.
     if [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then
-        LUKS_PARTITION="${ROOT_PARTITION}"
-        _plan_luks_setup "${LUKS_PARTITION}" "${1:-}"
+        # A config saved by an earlier attempt names the mapping, not the partition
+        if [[ "${ROOT_PARTITION}" != /dev/mapper/* ]]; then LUKS_PARTITION="${ROOT_PARTITION}"; fi
+        _plan_luks_setup "${LUKS_PARTITION}"
         ROOT_PARTITION="/dev/mapper/cryptroot"
         export LUKS_PARTITION
     fi
@@ -349,7 +349,13 @@ disk_plan_shrink() {
 
 # --- LUKS helpers ---
 
-# _plan_luks_setup — Add LUKS setup actions to plan, skipping luksFormat if already formatted
+# _plan_luks_setup — Queue the LUKS container for partition $1
+#
+# Always a NEW container. mkfs follows in the same plan, so whatever the partition
+# holds is lost either way — but a header left by a previous encrypted system at
+# the same place used to be opened with the new passphrase instead, which failed
+# after the partition table had already been rewritten (void#45). Going on with an
+# existing installation is not decided here: --resume never gets to a disk plan.
 _plan_luks_setup() {
     local part="$1"
 
@@ -359,30 +365,72 @@ _plan_luks_setup() {
         return 0
     fi
 
-    # Check if partition already has LUKS
-    local current_type
-    current_type=$(blkid -s TYPE -o value "${part}" 2>/dev/null) || true
-    # A header found on a partition created a moment ago belongs to whatever was
-    # deleted from that space — there is nothing to open.
-    if [[ "${2:-}" == "new" ]]; then current_type=""; fi
-
-    if [[ "${current_type}" == "crypto_LUKS" ]]; then
-        einfo "Partition ${part} already has LUKS — skipping luksFormat"
-        # Just open the existing container
-        disk_plan_add "Open existing LUKS partition ${part}" \
-            bash -c "if [ -b /dev/mapper/cryptroot ]; then echo 'LUKS already open'; else cryptsetup luksOpen '${part}' cryptroot; fi"
-    else
-        # GRUB has limited LUKS2 support (only PBKDF2, not default Argon2i)
-        # Use LUKS1 when GRUB is the bootloader for compatibility
-        local luks_type_flag=""
-        if [[ "${BOOTLOADER_TYPE:-grub}" == "grub" ]]; then
-            luks_type_flag="--type luks1"
-        fi
-        disk_plan_add "Setup LUKS encryption on ${part}" \
-            cryptsetup luksFormat --batch-mode ${luks_type_flag} "${part}"
-        disk_plan_add "Open LUKS partition" \
-            cryptsetup luksOpen "${part}" cryptroot
+    # GRUB has limited LUKS2 support (only PBKDF2, not default Argon2i)
+    # Use LUKS1 when GRUB is the bootloader for compatibility
+    local luks_type_flag=""
+    if [[ "${BOOTLOADER_TYPE:-grub}" == "grub" ]]; then
+        luks_type_flag="--type luks1"
     fi
+    disk_plan_add "Setup LUKS encryption on ${part}" \
+        cryptsetup luksFormat --batch-mode ${luks_type_flag} "${part}"
+    # No "already open" shortcut: a mapping of this name that is open now belongs
+    # to another disk, and mkfs comes next (void#46).
+    disk_plan_add "Open LUKS partition" \
+        cryptsetup luksOpen "${part}" "${LUKS_NAME}"
+}
+
+# luks_open_for_resume — Open the container of an installation being continued
+luks_open_for_resume() {
+    local part="${LUKS_PARTITION:-}"
+
+    [[ "${LUKS_ENABLED:-no}" == "yes" ]] || return 0
+    [[ -b "${part}" ]] || return 1
+    if [[ -b "/dev/mapper/${LUKS_NAME}" ]]; then
+        # An open mapping of the same name can belong to another disk (void#46)
+        same_device "$(luks_backing_device "${LUKS_NAME}")" "${part}" && return 0
+        eerror "/dev/mapper/${LUKS_NAME} is open, but not on ${part}. Close it first (cryptsetup close ${LUKS_NAME})"
+        return 1
+    fi
+
+    local passphrase="${_LUKS_PASSPHRASE:-}"
+    if [[ -z "${passphrase}" ]]; then
+        passphrase=$(dialog_passwordbox "LUKS Passphrase" \
+            "Enter the passphrase for the encrypted partition\n${part}:") || return 1
+    fi
+    # Through a pipe, never as an argument: those are visible to every user
+    printf '%s' "${passphrase}" | cryptsetup open --type luks --key-file - "${part}" "${LUKS_NAME}" || return 1
+    einfo "Opened LUKS container ${part} as /dev/mapper/${LUKS_NAME}"
+}
+
+# luks_close — Close a container, by default the one this installation uses
+luks_close() {
+    local name="${1:-${LUKS_NAME}}"
+    [[ -b "/dev/mapper/${name}" ]] || return 0
+    cryptsetup close "${name}" 2>/dev/null \
+        || ewarn "Could not close LUKS container ${name}"
+}
+
+# _mapping_is_ours — is the open container of our name one the plan replaces?
+# auto rewrites the whole disk; in dual-boot only one partition of it is ours.
+_mapping_is_ours() {
+    local backing
+    backing=$(luks_backing_device "${LUKS_NAME}")
+    [[ -n "${backing}" ]] || return 1
+    if [[ "${PARTITION_SCHEME:-auto}" == "dual-boot" ]]; then
+        same_device "${backing}" "${LUKS_PARTITION:-}"
+    else
+        same_device "$(whole_disk_of "${backing}")" "${TARGET_DISK}"
+    fi
+}
+
+# _refuse_busy_mapping — Stop when the container name is taken by another disk
+#
+# Called after the cleanup, so a mapping that is still there is not ours. The plan
+# ends with mkfs on /dev/mapper/<name> (void#46).
+_refuse_busy_mapping() {
+    local node="/dev/mapper/${LUKS_NAME}"
+    [[ "${LUKS_ENABLED:-no}" == "yes" && "${DRY_RUN:-0}" != "1" && -e "${node}" ]] || return 0
+    die "${node} is in use by another disk ($(luks_backing_device "${LUKS_NAME}")). Close it (cryptsetup close ${LUKS_NAME}) and start again. Nothing was changed."
 }
 
 # --- Phase 2: Execution ---
@@ -416,8 +464,10 @@ cleanup_target_disk() {
         einfo "Unmounted: ${m}"
     done
 
-    # Close LUKS containers
-    if [[ -b /dev/mapper/cryptroot ]]; then
+    # Close LUKS containers — only one the plan is about to replace. One of the same
+    # name on another disk, or beside us in dual-boot, is somebody else's, and so are
+    # the processes using it (void#46).
+    if [[ -b /dev/mapper/cryptroot ]] && _mapping_is_ours; then
         # Kill any processes still using the mapper device
         fuser -km /dev/mapper/cryptroot 2>/dev/null || true
         sleep 1
@@ -442,6 +492,27 @@ cleanup_target_disk() {
     done
 
     einfo "Cleanup of ${disk} complete"
+}
+
+# release_mountpoint — Unmount whatever an earlier attempt left at MOUNTPOINT
+#
+# It can come from another disk than the one chosen now. mount_filesystems takes
+# a mounted root as done, so the new system would be written to the old one
+# (chimeraos#6).
+release_mountpoint() {
+    if [[ "${DRY_RUN:-0}" == "1" ]] || ! mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then return 0; fi
+    ewarn "Unmounting $(_mounted_root_device), left at ${MOUNTPOINT} by an earlier attempt"
+    unmount_filesystems
+    if mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
+        die "${MOUNTPOINT} cannot be unmounted — nothing was changed"
+    fi
+}
+
+# _mounted_root_device — what is mounted at MOUNTPOINT (without the [/@] of btrfs)
+_mounted_root_device() {
+    local source
+    source=$(findmnt -nro SOURCE "${MOUNTPOINT}" 2>/dev/null | tail -1) || source=""
+    printf '%s' "${source%%\[*}"
 }
 
 # wait_for_block_device — wait until a device node actually exists
@@ -558,6 +629,10 @@ _sfdisk_ahead() {
 
 # disk_execute_plan — Execute all planned disk operations
 disk_execute_plan() {
+    # In the manual scheme the user may have mounted the root already; if it is
+    # the wrong one, mount_filesystems says so.
+    if [[ "${PARTITION_SCHEME:-auto}" != "manual" ]]; then release_mountpoint; fi
+
     if [[ ${#DISK_ACTIONS[@]} -eq 0 ]]; then
         case "${PARTITION_SCHEME:-auto}" in
             auto)      disk_plan_auto ;;
@@ -571,6 +646,7 @@ disk_execute_plan() {
 
     # Clean up any leftover mounts from previous installation attempts
     cleanup_target_disk
+    _refuse_busy_mapping
 
     disk_plan_show
 
@@ -615,7 +691,7 @@ disk_execute_plan() {
                 if [[ "${_DUALBOOT_RESOLVE_ROOT}" == "1" ]]; then
                     _disk_resolve_appended_root
                     _DUALBOOT_RESOLVE_ROOT=0
-                    _disk_plan_dualboot_root new
+                    _disk_plan_dualboot_root
                 fi
                 _wait_for_planned_partitions
             fi
@@ -632,6 +708,9 @@ disk_execute_plan() {
 }
 
 # --- Mount/unmount ---
+
+# 1 = the target was mounted by this process, so its exit trap may unmount it
+_TARGET_MOUNTED=0
 
 mount_filesystems() {
     einfo "Mounting filesystems..."
@@ -654,18 +733,21 @@ mount_filesystems() {
         export LUKS_ENABLED LUKS_PARTITION
     fi
 
-    if [[ -n "${_luks_part}" && ! -b /dev/mapper/cryptroot ]]; then
-        einfo "Opening LUKS container on ${_luks_part}..."
-        try "Open LUKS partition" \
-            cryptsetup luksOpen "${_luks_part}" cryptroot
-    fi
-
     if [[ -n "${_luks_part}" ]]; then
-        ROOT_PARTITION="/dev/mapper/cryptroot"
+        luks_open_for_resume || die "Could not open the encrypted partition ${_luks_part}. Nothing was changed."
+        ROOT_PARTITION="/dev/mapper/${LUKS_NAME}"
         export ROOT_PARTITION
     fi
 
     mkdir -p "${MOUNTPOINT}"
+
+    # Everything below takes a mounted root as done, so it has to be OUR root
+    if mountpoint -q "${MOUNTPOINT}" 2>/dev/null && \
+       ! same_device "$(_mounted_root_device)" "${ROOT_PARTITION:-}"; then
+        die "${MOUNTPOINT} holds '$(_mounted_root_device)', not ${ROOT_PARTITION:-the root partition}. Unmount it and start again."
+    fi
+    # From here on the exit trap may unmount it
+    _TARGET_MOUNTED=1
 
     # Never chosen (unset) means the default, the same as in config_load; only
     # an explicitly empty layout means no subvolumes.
@@ -788,6 +870,7 @@ mount_filesystems() {
     einfo "Filesystems mounted at ${MOUNTPOINT}"
 }
 
+# unmount_filesystems — Unmount everything in reverse order
 unmount_filesystems() {
     einfo "Unmounting filesystems..."
 
@@ -801,20 +884,34 @@ unmount_filesystems() {
         swapoff "${SWAP_PARTITION}" 2>/dev/null || true
     fi
 
-    # Unmount in reverse order (anchored match to avoid partial path collisions)
+    # The container actually mounted there, whatever the config says now
+    local mapping
+    mapping=$(_mounted_root_device)
+    if [[ "${mapping}" == /dev/mapper/* && -n "$(luks_backing_device "${mapping##*/}")" ]]; then
+        mapping="${mapping##*/}"
+    else
+        mapping=""
+    fi
+
+    # Nested mounts first. Field 2 is the mount point.
     local -a mounts
-    readarray -t mounts < <(awk -v mp="${MOUNTPOINT}" '$3 == mp || $3 ~ "^"mp"/" {print $3}' /proc/mounts 2>/dev/null | sort -r)
+    readarray -t mounts < <(awk -v mp="${MOUNTPOINT}" '$2 == mp || $2 ~ "^"mp"/" {print $2}' "${PROC_MOUNTS:-/proc/mounts}" 2>/dev/null | sort -r)
 
     local mnt
     for mnt in "${mounts[@]}"; do
         umount -l "${mnt}" 2>/dev/null || true
     done
 
-    # Close LUKS if active
-    if [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then
-        cryptsetup luksClose cryptroot 2>/dev/null || true
+    # The container goes last, once nothing is mounted on top of it. By name alone
+    # it could be one of another disk.
+    if [[ -n "${mapping}" ]]; then
+        luks_close "${mapping}"
+    elif [[ "${LUKS_ENABLED:-no}" == "yes" ]] && \
+         same_device "$(luks_backing_device "${LUKS_NAME}")" "${LUKS_PARTITION:-}"; then
+        luks_close
     fi
 
+    _TARGET_MOUNTED=0
     einfo "Filesystems unmounted"
 }
 

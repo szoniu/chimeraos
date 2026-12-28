@@ -14,6 +14,9 @@ readonly -a PRESET_HW_VARS=(
     SWAP_PARTITION
     ESP_REUSE
     LUKS_PARTITION
+    ROOT_UUID
+    ESP_UUID
+    SWAP_UUID
 )
 
 # preset_export — Save configuration as a portable preset

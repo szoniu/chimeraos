@@ -12,6 +12,11 @@ readonly INSTALLER_NAME="Chimera Linux TUI Installer"
 : "${CHECKPOINT_DIR:=/tmp/chimera-installer-checkpoints}"
 : "${CHECKPOINT_DIR_SUFFIX:=/tmp/chimera-installer-checkpoints}"
 : "${CONFIG_FILE:=/tmp/chimera-installer.conf}"
+# The copy on the disk being installed, for --resume. A fixed name: with
+# `--config my.conf` it was saved as my.conf and --resume never found it.
+: "${CONFIG_ON_TARGET:=/tmp/chimera-installer.conf}"
+# Name of the encrypted root. Fixed: the installed system is configured with it.
+LUKS_NAME="cryptroot"
 
 # Partition sizes (MiB)
 readonly ESP_SIZE_MIB=512
@@ -129,6 +134,9 @@ readonly -a CONFIG_VARS=(
     ESP_REUSE
     ROOT_PARTITION
     SWAP_PARTITION
+    ROOT_UUID       # recorded after partitioning: whose configuration this is,
+    ESP_UUID        # and how --resume knows an ESP or swap on another disk
+    SWAP_UUID       # after the device names changed
     WINDOWS_DETECTED
     LINUX_DETECTED
     DETECTED_OSES_SERIALIZED
