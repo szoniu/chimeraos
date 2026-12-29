@@ -231,6 +231,7 @@ Obsługa locale i pakietów językowych:
 ### Wznowienie (`lib/resume.sh`)
 
 - **`--resume` nigdy nie partycjonuje ani nie formatuje** (`_KEEP_DISK` w `tui/progress.sh`): montuje albo kończy komunikatem. Brak punktu `disks`, nieudane montowanie i „nic nie znaleziono” to powody do zatrzymania, nie do nowej instalacji.
+- **Gotowego systemu nie wolno nadpisać po cichu.** `--install` o nic nie pyta, więc na zamontowanym, ukończonym systemie kończy się komunikatem (`_adopt_mounted_progress`); kreator idzie dalej, bo tam padło ERASE. Schemat ręczny niczego nie formatuje, więc nie rusza partycji, na której są punkty tego instalatora (`_refuse_used_root`). `system_finalize` nie kasuje punktów ani konfiguracji: przerwanie w tym miejscu zostawiałoby gotowy system bez śladu. Konfiguracja (hashe) znika dopiero po punkcie `finalize`.
 - **Nazwy partycji z zapisanej konfiguracji są nieaktualne po restarcie.** `rebase_on_found_partition` przelicza je od partycji, na której leżą dane. Na tym samym dysku tożsamością jest numer partycji; ESP albo swap na innym dysku tylko po UUID (fstab albo `ESP_UUID`/`SWAP_UUID`), inaczej stop. `ROOT_UUID` mówi, czyja jest konfiguracja.
 - **Punkty kontrolne w `/tmp` na dysku to jeszcze nie przerwana instalacja:** ukończony system też je ma (`finalize` = pomijany), tak samo system, z którego uruchomiono instalator. Czytane jest tylko to, co należy do roota i nie jest dowiązaniem.
 - **Konfiguracja z dysku to dane, nie kod:** `config_load` wykonuje plik jako powłokę, więc `_is_plain_config` wpuszcza tylko linie `NAZWA='wartość'`.

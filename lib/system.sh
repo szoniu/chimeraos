@@ -368,9 +368,8 @@ system_finalize() {
         rm -rf "${_gum_tmp}"
     fi
 
-    # Clean up installer artifacts from target disk
-    rm -rf "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" 2>/dev/null || true
-    rm -f "${MOUNTPOINT}${CONFIG_ON_TARGET}" 2>/dev/null || true
+    # Checkpoints and the config stay for now: without them a crash here would leave a
+    # finished system that the next run formats. See _execute_phase.
 
     einfo "System finalization complete"
 }

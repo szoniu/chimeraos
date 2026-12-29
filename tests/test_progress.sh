@@ -136,13 +136,51 @@ assert_eq "…also when the disks checkpoint has gone missing" "mount bootstrap 
     "$(LEFT_CPS="preflight bootstrap" _go install "" "${R}" root yes LEFT="${R}")"
 assert_eq "still mounted, the config does not name it: stop, not FORMAT" "STOP" "$(_go install "" "" root yes LEFT=/dev/x2)"
 assert_contains "…and points to --resume" "install.sh --resume" "$(cat "${T}/err")"
+# The wizard has just asked for ERASE on that disk; --install asks nothing at all, and SSH
+# lost at the very end leaves a finished system mounted
 assert_eq "a finished system mounted there is not progress: no question" "FORMAT mount bootstrap end" \
-    "$(LEFT_CPS="preflight disks finalize" _go install "" "" root yes LEFT=/dev/x2)"
+    "$(LEFT_CPS="preflight disks finalize" _go full "" "" root yes LEFT=/dev/x2)"
+assert_eq "--install once more by mistake: stop, not FORMAT" "STOP" "$(LEFT_CPS="disks finalize" _go install "" "" root yes LEFT=/dev/x2)"
+assert_contains "…with a reason" "holds a finished system" "$(cat "${T}/err")"
+assert_eq "…also when the config names it" "STOP" \
+    "$(LEFT_CPS="preflight disks finalize" _go install "" "${R}" root yes LEFT="${R}" NON_INTERACTIVE=1)"
 assert_eq "start fresh: partitions" "FORMAT mount bootstrap end" "$(_go install "" "" root no LEFT=/dev/x2)"
+# The manual scheme formats nothing, so all phases would go over the system that is there
+# _used <scheme> — HAS: the checkpoints that lie on the root partition
+_used() {
+    (
+        with_installed_root() { local c d="${T}/used"; rm -rf "${d}"; mkdir -p "${d}${CHECKPOINT_DIR_SUFFIX}"
+            for c in ${HAS}; do touch "${d}${CHECKPOINT_DIR_SUFFIX}/${c}"; done; "${@:3}" "${d}"; }
+        _go install "" "${R}" root yes PARTITION_SCHEME="$1"
+    )
+}
+assert_eq "manual scheme, a finished system on the root partition: stop" "STOP" "$(HAS="disks finalize" _used manual)"
+assert_contains "…with a reason" "format the partition" "$(cat "${T}/err")"
+assert_eq "…an interrupted one: the same, --resume is for that" "STOP" "$(HAS="disks users" _used manual)"
+assert_eq "…a clean one: goes on" "FORMAT mount bootstrap end" "$(HAS="" _used manual)"
+assert_eq "the other schemes format it, so it does not matter" "FORMAT mount bootstrap end" "$(HAS="disks finalize" _used dual-boot)"
 # Another disk is chosen now. Nobody asks about the old one and nothing on it is
 # touched, so --resume can still find it.
 assert_eq "left mounted from another disk: no question" "FORMAT mount bootstrap end" "$(_go full "" "" root no LEFT=/dev/y2)"
 assert_eq "…and its checkpoints stay" "bootstrap disks preflight" "$(_left)"
+
+echo "=== The end of an installation ==="
+# system_finalize used to clear the checkpoints before the last one was written. A crash
+# in between left a finished system that the next --install formats.
+_finish() {
+    (
+        source "${LIB_DIR}/system.sh"
+        MOUNTPOINT="${T}/done"; CHECKPOINT_DIR="${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
+        rm -rf "${MOUNTPOINT}"; mkdir -p "${CHECKPOINT_DIR}" "${MOUNTPOINT}/usr/local/bin"
+        touch "${CHECKPOINT_DIR}/disks" "${CHECKPOINT_DIR}/users"; echo "hash" > "${MOUNTPOINT}${CONFIG_ON_TARGET}"
+        chroot_exec() { :; }; apk_install() { :; }; apk_install_if_available() { :; }; _setup_device_manager() { :; }; maybe_exec() { :; }
+        checkpoint_set() { echo "before the last one: $(command ls "${CHECKPOINT_DIR}" | paste -sd' ' -), config $([[ -e "${MOUNTPOINT}${CONFIG_ON_TARGET}" ]] && echo there || echo gone)" >&3; }
+        _execute_phase finalize "Finalization"
+        echo "after: config $([[ -e "${MOUNTPOINT}${CONFIG_ON_TARGET}" ]] && echo there || echo gone)" >&3
+    ) 3>&1 >/dev/null 2>&1
+}
+assert_eq "until the last checkpoint is there, nothing is cleared" \
+    "before the last one: disks users, config there|after: config gone" "$(_finish | paste -sd'|' -)"
 
 echo "=== What --resume will find on the disk ==="
 _saved() {
