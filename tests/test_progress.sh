@@ -79,9 +79,9 @@ _go() {
         mountpoint() { [[ -n "$(_mounted_root_device)" ]]; }
         get_uuid() { echo "uuid-of-$1"; }
         # What lies on the disk while it is not mounted: ON_DISK its kind, HAS the checkpoints
-        with_installed_root() { local c d="${T}/used"; rm -rf "${d}"; mkdir -p "${d}${CHECKPOINT_DIR_SUFFIX}"
+        with_installed_root() { local c d="${T}/used"; [[ -z "${UNMOUNTABLE:-}" ]] || return 32; rm -rf "${d}"; mkdir -p "${d}${CHECKPOINT_DIR_SUFFIX}" "${d}/lost+found" "${d}/home"; touch "${d}/lost+found/x"
             if [[ -n "${LEFT}" ]]; then d="${MOUNTPOINT}"; fi
-            for c in ${HAS:-}; do touch "${d}${CHECKPOINT_DIR_SUFFIX}/${c}"; done; [[ -z "${OS:-}" ]] || { mkdir -p "${d}/etc"; ln -s /gone "${d}/etc/os-release"; }; "${@:3}" "${d}"; }
+            for c in ${HAS:-}; do touch "${d}${CHECKPOINT_DIR_SUFFIX}/${c}"; done; [[ -z "${OS:-}" ]] || { mkdir -p "${d}/${OS%/*}"; ln -s /gone "${d}/${OS}"; }; "${@:3}" "${d}"; }
         dialog_inputbox() { echo "${TYPED:-}"; }
         preflight_checks() { :; }
         bootstrap_install() { _t bootstrap; }; chroot_setup() { :; }; copy_installer_to_chroot() { :; }
@@ -158,7 +158,11 @@ assert_eq "…the wizard has asked already" "FORMAT mount bootstrap end" "$(HAS=
 assert_eq "an interrupted one, or a system of somebody else: no question" "FORMAT mount bootstrap end" "$(HAS="disks users" _go install "" "" root yes)"
 assert_eq "a closed encrypted partition could hold one: asks too" "STOP" "$(ON_DISK=crypto_LUKS _go install "" "" root yes)"
 assert_eq "the disk cannot be looked at: stop" "STOP" "$(ON_DISK=broken _go install "" "" root yes)"
-assert_eq "dual-boot into free space erases nothing: no question" "FORMAT mount bootstrap end" "$(HAS="disks finalize" _go install "" "" root yes PARTITION_SCHEME=dual-boot)"
+assert_eq "a root that cannot be mounted could be one: asks too" "STOP" "$(UNMOUNTABLE=1 _go install "" "" root yes)"
+assert_eq "…swap could not: no question" "FORMAT mount bootstrap end" "$(UNMOUNTABLE=1 ON_DISK=swap _go install "" "" root yes)"
+assert_eq "LVM that is not active: asks too" "STOP" "$(ON_DISK=LVM2_member UNMOUNTABLE=1 _go install "" "" root yes)"
+assert_eq "dual-boot into free space would install a second one: asks too" "STOP" "$(HAS="disks finalize" _go install "" "" root yes PARTITION_SCHEME=dual-boot)"
+assert_eq "…any other neighbour is why it is a dual boot" "FORMAT mount bootstrap end" "$(ON_DISK=crypto_LUKS _go install "" "" root yes PARTITION_SCHEME=dual-boot)"
 assert_eq "start fresh: partitions" "FORMAT mount bootstrap end" "$(_go install "" "" root no LEFT=/dev/x2)"
 # The manual scheme formats nothing, so all phases would go over the system that is there
 # _used <scheme> — HAS: the checkpoints that lie on the root partition
@@ -167,7 +171,9 @@ assert_eq "manual scheme, a finished system on the root partition: stop" "STOP" 
 assert_contains "…with a reason" "format the partition" "$(cat "${T}/err")"
 assert_eq "…an interrupted one: the same, --resume is for that" "STOP" "$(HAS="disks users" _used manual)"
 assert_eq "…a clean one: goes on" "FORMAT mount bootstrap end" "$(HAS="" _used manual)"
-assert_eq "…any other installed system: the same" "STOP" "$(OS=yes _used manual)"
+assert_eq "…any other installed system: the same" "STOP" "$(OS=etc/os-release _used manual)"
+assert_eq "…somebody's files: the same" "STOP" "$(OS=home/photos/1.jpg _used manual)"
+assert_eq "…a system kept in snapshots (openSUSE): the same" "STOP" "$(OS=.snapshots/1/snapshot _used manual)"
 assert_eq "…closed encrypted partition, seen only once it is open and mounted: stop" "FORMAT mount STOP" "$(APPEARS="disks finalize" _used manual)"
 assert_eq "…'No' to resuming does not get around it" "STOP" "$(_go install "" "${R}" root no LEFT="${R}" PARTITION_SCHEME=manual)"
 assert_eq "dual-boot onto that partition formats it: asks for ERASE" "STOP" "$(HAS="disks finalize" _used dual-boot)"
@@ -185,7 +191,7 @@ _finish() {
         MOUNTPOINT="${T}/done"; CHECKPOINT_DIR="${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
         rm -rf "${MOUNTPOINT}"; mkdir -p "${CHECKPOINT_DIR}" "${MOUNTPOINT}/usr/local/bin"
         touch "${CHECKPOINT_DIR}/disks" "${CHECKPOINT_DIR}/users"; echo "hash" > "${MOUNTPOINT}${CONFIG_ON_TARGET}"
-        mkdir -p "${MOUNTPOINT}${CHROOT_INSTALLER_DIR}"; echo "hash" > "${MOUNTPOINT}${CHROOT_INSTALLER_DIR}/$(basename "${CONFIG_FILE}")"
+        mkdir -p "${MOUNTPOINT}${CHROOT_INSTALLER_DIR}"; echo "hash" > "${MOUNTPOINT}${CHROOT_INSTALLER_DIR}/my own.conf"
         chroot_exec() { :; }; apk_install() { :; }; apk_install_if_available() { :; }; _setup_device_manager() { :; }; maybe_exec() { :; }
         checkpoint_set() { echo "before the last one: $(command ls "${CHECKPOINT_DIR}" | paste -sd' ' -), config $([[ -e "${MOUNTPOINT}${CONFIG_ON_TARGET}" ]] && echo there || echo gone)" >&3; }
         _execute_phase finalize "Finalization"

@@ -21,7 +21,7 @@ _phase() {
       chroot_exec() {
           case "$*" in
               "id -u jan") [[ "${DRY_RUN}" != 1 ]] || return 0    # as the real one: it says so and prints nothing
-                           case "${THERE}" in no) return 1 ;; system) echo 33 ;; *) echo 1000 ;; esac ;;
+                           case "${THERE}" in no) return 1 ;; system) echo 33 ;; nobody) echo 65534 ;; *) echo 1000 ;; esac ;;
               usermod*)    printf 'completed ' >&3; printf '%s\n' "$*" > "${T}/completed" ;;
               useradd*)    printf 'useradd ' >&3 ;;
               chpasswd*)   printf 'password' >&3 ;;
@@ -36,6 +36,7 @@ assert_eq "a new account: made, then its password" "useradd password" "$(_phase 
 assert_eq "cut off after that and run again: what is missing, then the password" "completed password" "$(_phase yes)"
 assert_eq "…groups, shell and home, in a command the shell can read" "1 0" \
     "$(grep -c 'usermod -s [^ ]*sh -aG wheel jan && .*/home/jan' "${T}/completed") $(rc=0; sh -n "${T}/completed" || rc=$?; echo "${rc}")"
+assert_eq "nobody is not one of ours, whatever its number" "useradd password" "$(_phase nobody)"
 assert_eq "an account of the system by that name: useradd is to refuse it" "useradd password" "$(_phase system)"
 assert_eq "a dry run shows the account being made" "useradd password" "$(DRY_RUN=1 _phase yes)"
 
