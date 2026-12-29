@@ -20,7 +20,9 @@ _phase() {
       apk_install() { :; }; apk_install_if_available() { :; }
       chroot_exec() {
           case "$*" in
-              "id -u jan") [[ "${THERE}" == yes ]] ;;
+              "id -u jan") [[ "${DRY_RUN}" != 1 ]] || return 0    # as the real one: it says so and prints nothing
+                           case "${THERE}" in no) return 1 ;; system) echo 33 ;; *) echo 1000 ;; esac ;;
+              usermod*)    printf 'completed ' >&3; printf '%s\n' "$*" > "${T}/completed" ;;
               useradd*)    printf 'useradd ' >&3 ;;
               chpasswd*)   printf 'password' >&3 ;;
           esac
@@ -31,7 +33,10 @@ _phase() {
 
 echo "=== The accounts phase ==="
 assert_eq "a new account: made, then its password" "useradd password" "$(_phase no)"
-assert_eq "cut off after that and run again: only the password" "password" "$(_phase yes)"
+assert_eq "cut off after that and run again: what is missing, then the password" "completed password" "$(_phase yes)"
+assert_eq "…groups, shell and home, in a command the shell can read" "1 0" \
+    "$(grep -c 'usermod -s [^ ]*sh -aG wheel jan && .*/home/jan' "${T}/completed") $(rc=0; sh -n "${T}/completed" || rc=$?; echo "${rc}")"
+assert_eq "an account of the system by that name: useradd is to refuse it" "useradd password" "$(_phase system)"
 assert_eq "a dry run shows the account being made" "useradd password" "$(DRY_RUN=1 _phase yes)"
 
 echo ""

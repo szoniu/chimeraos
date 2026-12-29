@@ -300,8 +300,14 @@ system_create_users() {
             user_shell="/bin/bash"
         fi
 
-        # After a power cut later in this phase the account is already there
-        if [[ "${DRY_RUN:-0}" == "1" ]] || ! chroot_exec "id -u ${USERNAME}" &>/dev/null; then
+        # After a power cut in this phase the account is there, perhaps half-made. One of
+        # the system (games, guest) is not ours: useradd refuses it, and says so.
+        local uid home="/home/${USERNAME}"
+        uid=$(chroot_exec "id -u ${USERNAME}" 2>/dev/null) || uid=""
+        if [[ "${uid}" =~ ^[0-9]+$ && ${uid} -ge 1000 ]]; then
+            try "Completing user ${USERNAME}" \
+                chroot_exec "usermod -s ${user_shell} -aG ${groups} ${USERNAME} && { [ -d ${home} ] || { mkdir -m 700 ${home} && cp -a /etc/skel/. ${home}/ && chown -R ${USERNAME}:\$(id -g ${USERNAME}) ${home}; }; }"
+        else
             try "Creating user ${USERNAME}" \
                 chroot_exec "useradd -m -G ${groups} -s ${user_shell} ${USERNAME}"
         fi

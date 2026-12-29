@@ -163,7 +163,7 @@ ensure_dependencies() {
     # Missing, it would be missed only after the disk has been erased
     case "${FILESYSTEM:-}" in btrfs|xfs) required_tools+=("mkfs.${FILESYSTEM}") ;; esac
     # --resume does not know the filesystem yet, and needs btrfs(8) to mount subvolumes
-    if [[ "${MODE:-}" == "resume" && "${FILESYSTEM:-}" != "btrfs" ]]; then required_tools+=("mkfs.btrfs"); fi
+    if [[ "${MODE:-}" == "resume" && -z "${FILESYSTEM:-}" ]]; then required_tools+=("mkfs.btrfs"); fi
 
     # dialog or whiptail (need at least one)
     local has_dialog=0
