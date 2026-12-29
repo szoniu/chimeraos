@@ -74,7 +74,7 @@ data/
 
 presets/                — desktop-amd.conf, desktop-intel.conf, desktop-nvidia-open.conf
 hooks/                  — *.sh.example
-tests/                  — test_config, test_disk, test_dualboot_partition, test_infer_config, test_multiboot, test_preset_wizard, test_resume, test_progress, test_resume_flow, test_luks_container, test_gum_keys, test_shrink, shellcheck
+tests/                  — test_config, test_disk, test_dualboot_partition, test_infer_config, test_multiboot, test_preset_wizard, test_resume, test_progress, test_resume_flow, test_luks_container, test_gum_keys, test_preflight, test_empty_configs, test_zram_service, test_shrink, shellcheck
 ```
 
 ### Kluczowe moduly
@@ -231,6 +231,7 @@ Obsługa locale i pakietów językowych:
 ### Wznowienie (`lib/resume.sh`)
 
 - **`--resume` nigdy nie partycjonuje ani nie formatuje** (`_KEEP_DISK` w `tui/progress.sh`): montuje albo kończy komunikatem. Brak punktu `disks`, nieudane montowanie i „nic nie znaleziono” to powody do zatrzymania, nie do nowej instalacji.
+- **Gotowego systemu nie wolno nadpisać po cichu.** `--install` zagląda na to, co ma skasować (`_finished_systems`, także gdy nic nie jest zamontowane: na końcu instalacji dysk jest odmontowany przed ostatnim oknem), i wymaga wpisania ERASE; z `--non-interactive` się zatrzymuje. Zamknięta partycja szyfrowana, nieaktywny LVM, root nie do zamontowania i dysk, którego nie da się obejrzeć, liczą się jako „nie da się wykluczyć”. Dual-boot w wolne miejsce pyta tylko o ukończony system. Kreator pyta o ERASE sam. Schemat ręczny niczego nie formatuje, więc nie rusza roota, na którym jest jakikolwiek plik (`_refuse_used_root`, drugi raz po zamontowaniu). Znakiem ukończonego systemu jest punkt kontrolny w /tmp: system używany od dawna mógł go już stracić. `system_finalize` nie kasuje punktów ani konfiguracji: przerwanie w tym miejscu zostawiałoby gotowy system bez śladu. Konfiguracja (hashe) znika dopiero po punkcie `finalize`.
 - **Nazwy partycji z zapisanej konfiguracji są nieaktualne po restarcie.** `rebase_on_found_partition` przelicza je od partycji, na której leżą dane. Na tym samym dysku tożsamością jest numer partycji; ESP albo swap na innym dysku tylko po UUID (fstab albo `ESP_UUID`/`SWAP_UUID`), inaczej stop. `ROOT_UUID` mówi, czyja jest konfiguracja.
 - **Punkty kontrolne w `/tmp` na dysku to jeszcze nie przerwana instalacja:** ukończony system też je ma (`finalize` = pomijany), tak samo system, z którego uruchomiono instalator. Czytane jest tylko to, co należy do roota i nie jest dowiązaniem.
 - **Konfiguracja z dysku to dane, nie kod:** `config_load` wykonuje plik jako powłokę, więc `_is_plain_config` wpuszcza tylko linie `NAZWA='wartość'`.
@@ -260,6 +261,10 @@ bash tests/test_progress.sh        # Kiedy dysk wolno partycjonować, a kiedy ni
 bash tests/test_resume_flow.sh     # --resume od wiersza poleceń po kreator, dane wznowienia na dysku
 bash tests/test_luks_container.sh  # Czyj jest kontener: stary nagłówek, zajęta nazwa cryptroot
 bash tests/test_gum_keys.sh        # Enter przed narysowaniem okna gum, stan terminala po wyjściu
+bash tests/test_preflight.sh      # Sieć bez pinga, także po HTTPS
+bash tests/test_empty_configs.sh  # Pliki w /etc puste po odcięciu prądu, obok .apk-new
+bash tests/test_users.sh          # Faza kont, także uruchomiona drugi raz
+bash tests/test_zram_service.sh   # Usługa zram czytana tak, jak czyta ją dinit
 ```
 
 ## Jak dodawac opcje

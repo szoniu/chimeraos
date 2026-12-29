@@ -300,8 +300,17 @@ system_create_users() {
             user_shell="/bin/bash"
         fi
 
-        try "Creating user ${USERNAME}" \
-            chroot_exec "useradd -m -G ${groups} -s ${user_shell} ${USERNAME}"
+        # After a power cut in this phase the account is there, perhaps half-made. One of
+        # the system (games, nobody) is not ours: useradd refuses it, and says so.
+        local uid home="/home/${USERNAME}"
+        uid=$(chroot_exec "id -u ${USERNAME}" 2>/dev/null) || uid=""
+        if [[ "${uid}" =~ ^[0-9]+$ && ${uid} -ge 1000 && ${uid} -lt 60000 ]]; then
+            try "Completing user ${USERNAME}" \
+                chroot_exec "usermod -s ${user_shell} -aG ${groups} ${USERNAME} && mkdir -p ${home} && { [ ! -d /etc/skel ] || [ -n \"\$(ls -A ${home})\" ] || cp -a /etc/skel/. ${home}/; } && chown -R ${USERNAME}:\$(id -g ${USERNAME}) ${home} && chmod 700 ${home}"
+        else
+            try "Creating user ${USERNAME}" \
+                chroot_exec "useradd -m -G ${groups} -s ${user_shell} ${USERNAME}"
+        fi
 
         if [[ -n "${USER_PASSWORD_HASH:-}" ]]; then
             # Write hash to temp file to avoid shell expansion of $ in hash
@@ -365,9 +374,8 @@ system_finalize() {
         rm -rf "${_gum_tmp}"
     fi
 
-    # Clean up installer artifacts from target disk
-    rm -rf "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" 2>/dev/null || true
-    rm -f "${MOUNTPOINT}${CONFIG_ON_TARGET}" 2>/dev/null || true
+    # Checkpoints and the config stay for now: without them a crash here would leave a
+    # finished system that the next run formats. See _execute_phase.
 
     einfo "System finalization complete"
 }

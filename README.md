@@ -94,7 +94,7 @@ Albo bez git:
 ```bash
 doas -s
 apk add bash
-curl -L https://github.com/szoniu/chimeraos/archive/main.tar.gz | tar xz
+fetch -o - https://github.com/szoniu/chimeraos/archive/main.tar.gz | tar xz
 cd chimeraos-main
 ./install.sh
 ```

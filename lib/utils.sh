@@ -136,6 +136,8 @@ _tool_to_pkg() {
     case "$1" in
         mkfs.ext4)  echo "e2fsprogs" ;;
         mkfs.vfat)  echo "dosfstools" ;;
+        mkfs.btrfs) echo "btrfs-progs" ;;
+        mkfs.xfs)   echo "xfsprogs" ;;
         sfdisk)     echo "sfdisk" ;;
         partprobe)  echo "parted" ;;
         blkid)      echo "util-linux" ;;
@@ -157,6 +159,11 @@ ensure_dependencies() {
         lsblk
         bc
     )
+
+    # Missing, it would be missed only after the disk has been erased
+    case "${FILESYSTEM:-}" in btrfs|xfs) required_tools+=("mkfs.${FILESYSTEM}") ;; esac
+    # --resume does not know the filesystem yet, and needs btrfs(8) to mount subvolumes
+    if [[ "${MODE:-}" == "resume" && -z "${FILESYSTEM:-}" ]]; then required_tools+=("mkfs.btrfs"); fi
 
     # dialog or whiptail (need at least one)
     local has_dialog=0
@@ -206,7 +213,8 @@ ensure_dependencies() {
 
     einfo "Installing missing dependencies: ${missing_pkgs[*]}"
     if [[ "${DRY_RUN}" != "1" ]]; then
-        apk add "${missing_pkgs[@]}" || {
+        # Chimera's apk asks before it installs, whenever it has a terminal
+        apk add --no-interactive "${missing_pkgs[@]}" || {
             eerror "Failed to install: ${missing_pkgs[*]}"
             eerror "Missing tools: ${missing_tools[*]}"
             return 1
@@ -254,10 +262,12 @@ ensure_dns() {
     fi
 }
 
-# has_network — Check basic network connectivity
+# has_network — ping first, then HTTPS: many networks drop ICMP, and virtual machines too
 has_network() {
-    ping -c 1 -W 3 chimera-linux.org &>/dev/null || \
-    ping -c 1 -W 3 google.com &>/dev/null
+    ping -c 1 -W 3 chimera-linux.org &>/dev/null && return 0
+    ping -c 1 -W 3 google.com &>/dev/null && return 0
+    # The Base ISO has no curl and no wget, only fetch
+    fetch -q -T 5 -o /dev/null https://repo.chimera-linux.org/ &>/dev/null
 }
 
 # checkpoint_set — Mark a phase as completed
@@ -300,6 +310,19 @@ checkpoint_drop_from() {
         if [[ "${cp_name}" == "$1" ]]; then seen=1; fi
         if [[ ${seen} -eq 1 ]]; then rm -f "${CHECKPOINT_DIR:?}/${cp_name:?}"; fi
     done
+}
+
+# remove_config_copies — Delete the configs with password hashes from the system in root $1
+#
+# The one for --resume, what an interrupted config_save has left next to it, and those
+# copied along with the installer, whatever their names.
+remove_config_copies() {
+    local file
+    rm -f "$1${CONFIG_ON_TARGET}" "$1${CONFIG_ON_TARGET}".??????
+    [[ -n "${CHROOT_INSTALLER_DIR:-}" && -d "$1${CHROOT_INSTALLER_DIR:-}" ]] || return 0
+    while IFS= read -r file; do
+        rm -f "${file}"
+    done < <(grep -rlE '^(ROOT|USER)_PASSWORD_HASH=' "$1${CHROOT_INSTALLER_DIR}" 2>/dev/null || true)
 }
 
 # checkpoint_validate — Check if a checkpoint's artifact actually exists

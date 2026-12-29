@@ -127,6 +127,23 @@ apk_update() {
     einfo "Packages up to date"
 }
 
+# _restore_empty_configs — Put back configuration files that a power cut has emptied
+#
+# Cut off in the middle of a package, its files in /etc can be there with nothing
+# inside. After --resume apk takes them for files changed by the user, keeps them and
+# leaves the real ones next to them as .apk-new. An empty initramfs.conf was the end
+# of the installation.
+_restore_empty_configs() {
+    local new old
+    while IFS= read -r -d '' new; do
+        old="${new%.apk-new}"
+        if [[ -f "${old}" && ! -s "${old}" && -s "${new}" ]]; then
+            ewarn "${old#"${MOUNTPOINT}"} was empty after an interrupted installation, restoring it"
+            mv -f "${new}" "${old}"
+        fi
+    done < <(find "${MOUNTPOINT}/etc" -type f -name '*.apk-new' -print0 2>/dev/null)
+}
+
 # apk_install — Install packages via apk inside chroot
 # Usage: apk_install "description" pkg1 pkg2 ...
 apk_install() {
@@ -140,6 +157,7 @@ apk_install() {
 
     try "${desc}" \
         chroot_exec "apk add ${pkgs[*]}"
+    _restore_empty_configs
 }
 
 # apk_install_if_available — Install package only if it exists in repo
@@ -148,6 +166,7 @@ apk_install_if_available() {
 
     if chroot_exec "apk search -e ${pkg}" >> "${LOG_FILE}" 2>&1; then
         try "Installing ${pkg}" chroot_exec "apk add ${pkg}"
+        _restore_empty_configs
     else
         ewarn "Package ${pkg} not found in repositories, skipping"
     fi

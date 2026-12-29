@@ -69,8 +69,8 @@ _go() {
             # The real one unmounts what was left there; this is where it goes
             if [[ -n "${LEFT}" ]]; then rm -rf "${T}/old"; mv "${MOUNTPOINT}" "${T}/old"; mkdir "${MOUNTPOINT}"; LEFT=""; fi
         }
-        mount_filesystems() { _t mount; }
-        lsblk() { case "$*" in "-nsrpo NAME,TYPE /dev/x"*) echo "/dev/x disk" ;; "-nsrpo NAME,TYPE"*) echo "/dev/y disk" ;; esac; }
+        mount_filesystems() { local c; _t mount; for c in ${APPEARS:-}; do mkdir -p "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"; touch "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}/${c}"; done; }
+        lsblk() { case "$*" in "-nrpo NAME,FSTYPE "*) if [[ "${ON_DISK:-}" == broken ]]; then return 1; fi; echo "/dev/x"; echo "/dev/x2 ${ON_DISK:-ext4}" ;; "-nrpo NAME /dev/x2") echo /dev/x2 ;; "-nsrpo NAME,TYPE /dev/x"*) echo "/dev/x disk" ;; "-nsrpo NAME,TYPE"*) echo "/dev/y disk" ;; esac; }
         _mounted_root_device() {
             if [[ -n "${LEFT}" ]]; then echo "${LEFT}"; return 0; fi
             grep -q mount "${T}/trace" || return 0
@@ -78,6 +78,11 @@ _go() {
         }
         mountpoint() { [[ -n "$(_mounted_root_device)" ]]; }
         get_uuid() { echo "uuid-of-$1"; }
+        # What lies on the disk while it is not mounted: ON_DISK its kind, HAS the checkpoints
+        with_installed_root() { local c d="${T}/used"; [[ -z "${UNMOUNTABLE:-}" ]] || return 32; rm -rf "${d}"; mkdir -p "${d}${CHECKPOINT_DIR_SUFFIX}" "${d}/lost+found" "${d}/home"; touch "${d}/lost+found/x"
+            if [[ -n "${LEFT}" ]]; then d="${MOUNTPOINT}"; fi
+            for c in ${HAS:-}; do touch "${d}${CHECKPOINT_DIR_SUFFIX}/${c}"; done; [[ -z "${OS:-}" ]] || { mkdir -p "${d}/${OS%/*}"; ln -s /gone "${d}/${OS}"; }; "${@:3}" "${d}"; }
+        dialog_inputbox() { echo "${TYPED:-}"; }
         preflight_checks() { :; }
         bootstrap_install() { _t bootstrap; }; chroot_setup() { :; }; copy_installer_to_chroot() { :; }
         for v in apk_update kernel_install generate_fstab generate_crypttab system_set_locale system_set_timezone \
@@ -136,13 +141,73 @@ assert_eq "…also when the disks checkpoint has gone missing" "mount bootstrap 
     "$(LEFT_CPS="preflight bootstrap" _go install "" "${R}" root yes LEFT="${R}")"
 assert_eq "still mounted, the config does not name it: stop, not FORMAT" "STOP" "$(_go install "" "" root yes LEFT=/dev/x2)"
 assert_contains "…and points to --resume" "install.sh --resume" "$(cat "${T}/err")"
+# The wizard has just asked for ERASE on that disk; --install asks nothing at all, and SSH
+# lost at the very end leaves a finished system mounted
 assert_eq "a finished system mounted there is not progress: no question" "FORMAT mount bootstrap end" \
-    "$(LEFT_CPS="preflight disks finalize" _go install "" "" root yes LEFT=/dev/x2)"
+    "$(LEFT_CPS="preflight disks finalize" _go full "" "" root yes LEFT=/dev/x2)"
+assert_eq "--install over it, no ERASE typed: stop" "STOP" "$(LEFT_CPS="disks finalize" _go install "" "" root yes LEFT=/dev/x2)"
+assert_contains "…with a reason" "holds a finished system" "$(cat "${T}/err")"
+assert_eq "…also when the config names it, and nobody can be asked" "STOP" \
+    "$(LEFT_CPS="preflight disks finalize" _go install "" "${R}" root yes LEFT="${R}" NON_INTERACTIVE=1 TYPED=ERASE)"
+# At the end of an installation the target is unmounted before the last window, so this
+# is how the disk looks after a lost connection
+assert_eq "not mounted any more: the same" "STOP" "$(HAS="disks finalize" _go install "" "" root yes)"
+assert_eq "…ERASE typed: goes on" "FORMAT mount bootstrap end" "$(HAS="disks finalize" _go install "" "" root yes TYPED=ERASE)"
+assert_eq "…unattended: stop, whatever is typed" "STOP" "$(HAS="disks finalize" _go install "" "" root yes TYPED=ERASE NON_INTERACTIVE=1)"
+assert_eq "…the wizard has asked already" "FORMAT mount bootstrap end" "$(HAS="disks finalize" _go full "" "" root yes)"
+assert_eq "an interrupted one, or a system of somebody else: no question" "FORMAT mount bootstrap end" "$(HAS="disks users" _go install "" "" root yes)"
+assert_eq "a closed encrypted partition could hold one: asks too" "STOP" "$(ON_DISK=crypto_LUKS _go install "" "" root yes)"
+assert_eq "the disk cannot be looked at: stop" "STOP" "$(ON_DISK=broken _go install "" "" root yes)"
+assert_eq "a root that cannot be mounted could be one: asks too" "STOP" "$(UNMOUNTABLE=1 _go install "" "" root yes)"
+assert_eq "…swap could not: no question" "FORMAT mount bootstrap end" "$(UNMOUNTABLE=1 ON_DISK=swap _go install "" "" root yes)"
+assert_eq "LVM that is not active: asks too" "STOP" "$(ON_DISK=LVM2_member UNMOUNTABLE=1 _go install "" "" root yes)"
+assert_eq "dual-boot into free space would install a second one: asks too" "STOP" "$(HAS="disks finalize" _go install "" "" root yes PARTITION_SCHEME=dual-boot)"
+assert_eq "…any other neighbour is why it is a dual boot" "FORMAT mount bootstrap end" "$(ON_DISK=crypto_LUKS _go install "" "" root yes PARTITION_SCHEME=dual-boot)"
 assert_eq "start fresh: partitions" "FORMAT mount bootstrap end" "$(_go install "" "" root no LEFT=/dev/x2)"
+# The manual scheme formats nothing, so all phases would go over the system that is there
+# _used <scheme> — HAS: the checkpoints that lie on the root partition
+_used() { _go install "" "${R}" root yes PARTITION_SCHEME="$1"; }
+assert_eq "manual scheme, a finished system on the root partition: stop" "STOP" "$(HAS="disks finalize" _used manual)"
+assert_contains "…with a reason" "format the partition" "$(cat "${T}/err")"
+assert_eq "…an interrupted one: the same, --resume is for that" "STOP" "$(HAS="disks users" _used manual)"
+assert_eq "…a clean one: goes on" "FORMAT mount bootstrap end" "$(HAS="" _used manual)"
+assert_eq "…any other installed system: the same" "STOP" "$(OS=etc/os-release _used manual)"
+assert_eq "…somebody's files: the same" "STOP" "$(OS=home/photos/1.jpg _used manual)"
+assert_eq "…a system kept in snapshots (openSUSE): the same" "STOP" "$(OS=.snapshots/1/snapshot _used manual)"
+assert_contains "…and it says what is there" "(.snapshots/1/snapshot)" "$(cat "${T}/err")"
+assert_eq "…a @home that is kept on purpose: goes on" "FORMAT mount bootstrap end" "$(OS=@home/jan/.bashrc BTRFS_SUBVOLUMES=@:/:@home:/home _used manual)"
+assert_eq "…what Windows leaves on a disk just formatted: goes on" "FORMAT mount bootstrap end" "$(OS="System Volume Information/WPSettings.dat" _used manual)"
+assert_eq "…a /home that is mounted there already: goes on" "FORMAT mount bootstrap end" \
+    "$(printf '%s\n' "/dev/zz3 ${T}/used/home ext4 rw 0 0" > "${T}/mounts"; PROC_MOUNTS="${T}/mounts" OS=home/jan/.bashrc _used manual)"
+assert_eq "hashes: every copy of the config, and nothing else" "code.sh" \
+    "$( CHROOT_INSTALLER_DIR=/tmp/inst; d="${T}/hs"; mkdir -p "${d}/tmp/inst/sub"; for f in "${d}${CONFIG_ON_TARGET}" "${d}${CONFIG_ON_TARGET}.Ab12Cd" "${d}/tmp/inst/laptop.cfg" "${d}/tmp/inst/sub/x.conf"; do echo "ROOT_PASSWORD_HASH='x'" > "${f}"; done
+        echo 'echo "${ROOT_PASSWORD_HASH}"' > "${d}/tmp/inst/code.sh"; remove_config_copies "${d}"; find "${d}" -type f | sed 's|.*/||' )"
+assert_eq "…closed encrypted partition, seen only once it is open and mounted: stop" "FORMAT mount STOP" "$(APPEARS="disks finalize" _used manual)"
+assert_eq "…'No' to resuming does not get around it" "STOP" "$(_go install "" "${R}" root no LEFT="${R}" PARTITION_SCHEME=manual)"
+assert_eq "dual-boot onto that partition formats it: asks for ERASE" "STOP" "$(HAS="disks finalize" _used dual-boot)"
 # Another disk is chosen now. Nobody asks about the old one and nothing on it is
 # touched, so --resume can still find it.
 assert_eq "left mounted from another disk: no question" "FORMAT mount bootstrap end" "$(_go full "" "" root no LEFT=/dev/y2)"
 assert_eq "…and its checkpoints stay" "bootstrap disks preflight" "$(_left)"
+
+echo "=== The end of an installation ==="
+# system_finalize used to clear the checkpoints before the last one was written. A crash
+# in between left a finished system that the next --install formats.
+_finish() {
+    (
+        source "${LIB_DIR}/system.sh"
+        MOUNTPOINT="${T}/done"; CHECKPOINT_DIR="${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
+        rm -rf "${MOUNTPOINT}"; mkdir -p "${CHECKPOINT_DIR}" "${MOUNTPOINT}/usr/local/bin"
+        touch "${CHECKPOINT_DIR}/disks" "${CHECKPOINT_DIR}/users"; echo "ROOT_PASSWORD_HASH=hash" > "${MOUNTPOINT}${CONFIG_ON_TARGET}"
+        mkdir -p "${MOUNTPOINT}${CHROOT_INSTALLER_DIR}"; echo "ROOT_PASSWORD_HASH=hash" > "${MOUNTPOINT}${CHROOT_INSTALLER_DIR}/my own.conf"
+        chroot_exec() { :; }; apk_install() { :; }; apk_install_if_available() { :; }; _setup_device_manager() { :; }; maybe_exec() { :; }
+        checkpoint_set() { echo "before the last one: $(command ls "${CHECKPOINT_DIR}" | paste -sd' ' -), config $([[ -e "${MOUNTPOINT}${CONFIG_ON_TARGET}" ]] && echo there || echo gone)" >&3; }
+        _execute_phase finalize "Finalization"
+        echo "after: config $([[ -e "${MOUNTPOINT}${CONFIG_ON_TARGET}" ]] && echo there || echo gone), files with hashes: $(grep -rlx ROOT_PASSWORD_HASH=hash "${MOUNTPOINT}" | wc -l | tr -d ' ')" >&3
+    ) 3>&1 >/dev/null 2>&1
+}
+assert_eq "until the last checkpoint is there, nothing is cleared" \
+    "before the last one: disks users, config there|after: config gone, files with hashes: 0" "$(_finish | paste -sd'|' -)"
 
 echo "=== What --resume will find on the disk ==="
 _saved() {
