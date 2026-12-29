@@ -13,7 +13,7 @@ assert_eq() {
     if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; (( PASS++ )) || true
     else echo "  FAIL: $1 — expected '$2', got '$3'"; (( FAIL++ )) || true; fi
 }
-# _net <ping> <https> <curl|wget> — 0 works, 1 does not; the last one is the only client there is
+# _net <ping> <https> <client> — 0 works, 1 does not; the client is the only one there is
 _net() {
     mkdir -p "${T}/bin-$3"; rm -f "${T}/asked"
     printf '#!/bin/sh\nexit %s\n' "$1" > "${T}/bin-$3/ping"
@@ -24,12 +24,10 @@ _net() {
     echo "${rc}"
 }
 echo "=== A network that drops ping ==="
-assert_eq "ping works" 0 "$(_net 0 1 curl)"
-assert_eq "ping dropped, curl gets through" 0 "$(_net 1 0 curl)"
-assert_eq "…it was not left without a time limit" yes "$([[ "$(cat "${T}/asked")" == *--max-time*https://* ]] && echo yes || echo no)"
-assert_eq "ping dropped, there is only wget" 0 "$(_net 1 0 wget)"
-assert_eq "…with a time limit too" yes "$([[ "$(cat "${T}/asked")" == *"-T 5"*https://* ]] && echo yes || echo no)"
-assert_eq "nothing works" 1 "$(_net 1 1 curl)"
+assert_eq "ping works" 0 "$(_net 0 1 fetch)"
+assert_eq "ping dropped, fetch gets through (all the Base ISO has)" 0 "$(_net 1 0 fetch)"
+assert_eq "…with a time limit" yes "$([[ "$(cat "${T}/asked")" == *"-T 5"*https://* ]] && echo yes || echo no)"
+assert_eq "nothing works" 1 "$(_net 1 1 fetch)"
 
 echo ""
 echo "=== Results ==="

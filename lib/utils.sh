@@ -206,7 +206,8 @@ ensure_dependencies() {
 
     einfo "Installing missing dependencies: ${missing_pkgs[*]}"
     if [[ "${DRY_RUN}" != "1" ]]; then
-        apk add "${missing_pkgs[@]}" || {
+        # Chimera's apk asks before it installs, whenever it has a terminal
+        apk add --no-interactive "${missing_pkgs[@]}" || {
             eerror "Failed to install: ${missing_pkgs[*]}"
             eerror "Missing tools: ${missing_tools[*]}"
             return 1
@@ -258,11 +259,8 @@ ensure_dns() {
 has_network() {
     ping -c 1 -W 3 chimera-linux.org &>/dev/null && return 0
     ping -c 1 -W 3 google.com &>/dev/null && return 0
-    if command -v curl &>/dev/null; then
-        curl -fsSL --max-time 5 -o /dev/null https://repo.chimera-linux.org/ &>/dev/null
-    else
-        wget -q -T 5 -O /dev/null https://repo.chimera-linux.org/ &>/dev/null
-    fi
+    # The Base ISO has no curl and no wget, only fetch
+    fetch -q -T 5 -o /dev/null https://repo.chimera-linux.org/ &>/dev/null
 }
 
 # checkpoint_set — Mark a phase as completed
