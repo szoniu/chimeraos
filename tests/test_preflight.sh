@@ -34,12 +34,13 @@ echo "=== Tools for the chosen filesystem, before the disk is erased ==="
 _missing() {
     ( command() { if [[ "$1" == -v && "$2" == mkfs.@(btrfs|xfs) ]]; then return 1; elif [[ "$1" == -v ]]; then return 0; fi; builtin command "$@"; }
       blkid() { echo "blkid from util-linux"; }; apk() { echo "$*"; }
-      LUKS_ENABLED=no MODE=install FILESYSTEM="$1" ensure_dependencies 2>/dev/null | grep '^add' || true )
+      LUKS_ENABLED=no MODE="${_mode:-install}" FILESYSTEM="$1" ensure_dependencies 2>/dev/null | grep '^add' || true )
 }
 shopt -s extglob
 assert_eq "btrfs" yes "$([[ "$(_missing btrfs)" == *btrfs-progs* ]] && echo yes || echo no)"
 assert_eq "xfs" yes "$([[ "$(_missing xfs)" == *xfsprogs* ]] && echo yes || echo no)"
 assert_eq "ext4: nothing to install" "" "$(_missing ext4)"
+assert_eq "--resume: btrfs, the filesystem is not known yet" "add btrfs-progs" "$(_mode=resume _missing "" | sed 's/--no-interactive //')"
 
 echo ""
 echo "=== Results ==="
