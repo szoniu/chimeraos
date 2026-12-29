@@ -262,6 +262,7 @@ bash tests/test_luks_container.sh  # Czyj jest kontener: stary nagłówek, zaję
 bash tests/test_gum_keys.sh        # Enter przed narysowaniem okna gum, stan terminala po wyjściu
 bash tests/test_preflight.sh      # Sieć bez pinga, także po HTTPS
 bash tests/test_empty_configs.sh  # Pliki w /etc puste po odcięciu prądu, obok .apk-new
+bash tests/test_users.sh          # Faza kont, także uruchomiona drugi raz
 bash tests/test_zram_service.sh   # Usługa zram czytana tak, jak czyta ją dinit
 ```
 
