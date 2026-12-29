@@ -306,7 +306,7 @@ system_create_users() {
         uid=$(chroot_exec "id -u ${USERNAME}" 2>/dev/null) || uid=""
         if [[ "${uid}" =~ ^[0-9]+$ && ${uid} -ge 1000 && ${uid} -lt 60000 ]]; then
             try "Completing user ${USERNAME}" \
-                chroot_exec "usermod -s ${user_shell} -aG ${groups} ${USERNAME} && mkdir -p ${home} && { [ ! -d /etc/skel ] || cp -a /etc/skel/. ${home}/; } && chown -R ${USERNAME}:\$(id -g ${USERNAME}) ${home} && chmod 700 ${home}"
+                chroot_exec "usermod -s ${user_shell} -aG ${groups} ${USERNAME} && mkdir -p ${home} && { [ ! -d /etc/skel ] || [ -n \"\$(ls -A ${home})\" ] || cp -a /etc/skel/. ${home}/; } && chown -R ${USERNAME}:\$(id -g ${USERNAME}) ${home} && chmod 700 ${home}"
         else
             try "Creating user ${USERNAME}" \
                 chroot_exec "useradd -m -G ${groups} -s ${user_shell} ${USERNAME}"
