@@ -18,6 +18,7 @@ _bootstrap_stash() {
         cp -a "${CHECKPOINT_DIR}/." "${stash}/checkpoints/" 2>/dev/null || true
         CHECKPOINT_DIR="${stash}/checkpoints"
         export CHECKPOINT_DIR
+        checkpoint_drop_from bootstrap
     fi
     local var
     for var in LOG_FILE SKIPPED_LOG; do
@@ -82,18 +83,28 @@ bootstrap_install() {
             -exec rm -rf {} + 2>/dev/null || true
     fi
 
+    # Back at once, when chimera-bootstrap accepts a target with files in it: it needs
+    # the network more than any other phase, and without this a failure left nothing
+    # for --resume to find. An older one gets them after it is done, or on the way out
+    # (cleanup in install.sh).
+    local -a force=()
+    if chimera-bootstrap -h 2>&1 | grep -E '^ *-f ' >/dev/null; then
+        force=(-f)
+        _bootstrap_unstash
+    fi
+
     # chimera-bootstrap installs base-full by default
     # -l flag = local (from live ISO, offline)
     # without -l = network install (downloads latest)
     if has_network; then
         try "Bootstrap Chimera Linux (network)" \
-            chimera-bootstrap "${MOUNTPOINT}"
+            chimera-bootstrap "${force[@]}" "${MOUNTPOINT}"
     else
         try "Bootstrap Chimera Linux (local/offline)" \
-            chimera-bootstrap -l "${MOUNTPOINT}"
+            chimera-bootstrap "${force[@]}" -l "${MOUNTPOINT}"
     fi
 
-    _bootstrap_unstash
+    if [[ ${#force[@]} -eq 0 ]]; then _bootstrap_unstash; fi
 
     einfo "Base system installed to ${MOUNTPOINT}"
 }

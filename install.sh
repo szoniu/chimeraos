@@ -86,6 +86,7 @@ cleanup() {
     if [[ ${rc} -ne 0 ]]; then
         # Only what this process has mounted or opened: a second run that ends with
         # an error must not take the target away from the first one.
+        if [[ -n "${_BOOTSTRAP_STASH:-}" ]]; then _bootstrap_unstash || true; fi
         if [[ "${_TARGET_MOUNTED:-0}" == "1" ]] && mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
             ewarn "Cleaning up filesystems..."
             unmount_filesystems || true
@@ -320,6 +321,8 @@ main() {
             run_post_install
             ;;
         resume)
+            # As a user every mount fails, and the answer would be "nothing found"
+            if [[ "${DRY_RUN}" != "1" ]]; then is_root || die "Must run as root"; fi
             local resume_rc=0
             # First, because an encrypted disk needs its passphrase
             init_dialog

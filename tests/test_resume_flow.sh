@@ -55,7 +55,7 @@ echo "=== What main does with the result of the scan ==="
 # _main <code of the scan> <found partition> [more stubs] — the real main in resume
 # mode. The disk was /dev/sda when the config was written and it is /dev/sdb now.
 _main() {
-    _installer "init_dialog() { :; }; ensure_dependencies() { :; }
+    _installer "is_root() { ${ROOT:-true}; }; init_dialog() { :; }; ensure_dependencies() { :; }
         try_resume_from_disk() {
             RESUME_PROBLEM='Several found.' RESUME_FOUND_PARTITION=$2 RESUME_FOUND_FSTYPE=ext4
             mkdir -p \"\${CHECKPOINT_DIR}\"; touch \"\${CHECKPOINT_DIR}/disks\"; echo \"DATA IN \${CHECKPOINT_DIR}\"
@@ -89,6 +89,9 @@ rm -f "${CONFIG_FILE}"
 out=$(_main 2 "")
 assert_contains "nothing found: stop" "No interrupted installation was found" "${out}"
 assert_eq "…and no wizard: --resume does not lead to partitioning" "0" "$(grep -c 'WIZARD' <<< "${out}" || true)"
+out=$(ROOT=false _main 0 /dev/sdb2)
+assert_contains "not root: said before anything is looked for" "Must run as root" "${out}"
+assert_eq "…and nothing is" "0" "$(grep -c 'DATA IN' <<< "${out}" || true)"
 out=$(_main 3 "")
 assert_contains "no answer: stop with the reason" "Several found. Nothing was changed" "${out}"
 assert_eq "…no wizard either" "0" "$(grep -c 'WIZARD' <<< "${out}" || true)"
@@ -124,10 +127,14 @@ _bootstrap() {
         # umount takes the line away, unless it is told to fail
         umount() { echo "umount ${*: -1}" >> "${T}/umounts"; [[ -n "${STUCK:-}" ]] || sed -i "\\| ${*: -1} |d" "${PROC_MOUNTS}"; }
         LOG_FILE="${T}/outer.log" CHECKPOINT_DIR="${T}/cp"; echo "before" > "${LOG_FILE}"
-        mkdir -p "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/disks"
+        mkdir -p "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/disks"; for v in ${LATER:-}; do touch "${CHECKPOINT_DIR}/${v}"; done
         mountpoint() { [[ "${*: -1}" == "${MOUNTPOINT}" ]]; }; get_uuid() { echo "uuid"; }; has_network() { return 0; }
         mount_filesystems() { echo "mount_filesystems" >> "${T}/umounts"; }
-        chimera-bootstrap() { [[ -z "$(command ls -A "$1")" ]] || echo "NOT EMPTY" >> "${T}/umounts"; echo "bootstrap" >> "${T}/umounts"; mkdir -p "${MOUNTPOINT}/usr/lib"; touch "${MOUNTPOINT}/usr/lib/os-release"; }
+        chimera-bootstrap() {
+            if [[ "$1" == -h ]]; then echo "${HELP-  -f       Force installation}"; return 0; fi
+            if [[ "$1" == -f ]]; then shift; elif [[ -n "$(find "$1" ! -type d)" ]]; then echo "NOT EMPTY" >> "${T}/umounts"; fi
+            [[ -z "${NET_DOWN:-}" ]] || return 1
+            echo "bootstrap" >> "${T}/umounts"; mkdir -p "${MOUNTPOINT}/usr/lib"; touch "${MOUNTPOINT}/usr/lib/os-release"; }
         log_relocate_to_target; checkpoint_migrate_to_target; _save_config_to_target
         bootstrap_install; checkpoint_set bootstrap; einfo "after"
     ) >/dev/null 2>&1 && echo "done" || echo "died"
@@ -135,14 +142,23 @@ _bootstrap() {
 assert_eq "something stays mounted: stop before deleting through it" "died yes" "$(STUCK=1 _bootstrap) $([[ -e "${MOUNTPOINT}/usr/old" ]] && echo yes || echo no)"
 rm -rf "${T}"/*-stash.*
 assert_eq "the phase gets to its end" "done" "$(_bootstrap)"
+NET_DOWN=1 _bootstrap >/dev/null
+assert_eq "the network fails in the middle: --resume still has what it needs" "disks yes" \
+    "$(command ls "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" | paste -sd' ' -) $([[ -s "${MOUNTPOINT}${CONFIG_ON_TARGET}" ]] && echo yes || echo no)"
+LATER="bootstrap kernel users" _bootstrap >/dev/null
+assert_eq "phases whose work was just deleted are to run again" "bootstrap disks" "$(command ls "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" | paste -sd' ' -)"
+HELP="" _bootstrap >/dev/null
+assert_eq "an older chimera-bootstrap gets an empty target, the data comes back after it" "umount ${MOUNTPOINT}/home|bootstrap|mount_filesystems disks" \
+    "$(paste -sd'|' "${T}/umounts") $(command ls "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" | grep -x disks)"
+_bootstrap >/dev/null
 assert_eq "no copy is left in /tmp" "" "$(find "${T}" -maxdepth 1 -name '*-stash.*')"
 assert_eq "checkpoints and config are on the target" "bootstrap disks yes" \
     "$(command ls "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" | paste -sd' ' -) $([[ -s "${MOUNTPOINT}${CONFIG_ON_TARGET}" ]] && echo yes || echo no)"
 assert_eq "the log goes on, with what was in it before" "1 1" \
     "$(grep -c '^before' "${MOUNTPOINT}/var/log/chimera-installer.log") $(grep -c 'after' "${MOUNTPOINT}/var/log/chimera-installer.log")"
 assert_eq "leftovers of an earlier attempt do not" "no" "$([[ -e "${MOUNTPOINT}/usr/old" ]] && echo yes || echo no)"
-assert_eq "what the cleanup has unmounted (@home) is mounted again after the bootstrap" \
-    "umount ${MOUNTPOINT}/home|bootstrap|mount_filesystems" "$(paste -sd'|' "${T}/umounts")"
+assert_eq "what the cleanup has unmounted (@home) is mounted again before the bootstrap" \
+    "umount ${MOUNTPOINT}/home|mount_filesystems|bootstrap" "$(paste -sd'|' "${T}/umounts")"
 
 echo "=== unmount_filesystems does unmount ==="
 _unmount() {
@@ -176,7 +192,7 @@ _screen() {
         lsblk() { if [[ "$1" == -nsrpo ]]; then echo "$(_partition_to_disk "${*: -1}") disk"; fi; }
         _get_partition_info_for_dialog() { part_items=(/dev/dysk2 "x"); declare -gA DANGEROUS_PARTITIONS=(); }
         AVAILABLE_DISKS=("dysk|60G|test|sata" "stary|60G|test|sata") LINUX_DETECTED=1 WINDOWS_DETECTED=0 LIVE_MEDIUM_DISK=""
-        RESUME_FSTAB="${FSTAB:-}"; declare -gA DETECTED_OSES=()
+        RESUME_FSTAB="${FSTAB:-}"; declare -gA DETECTED_OSES=(); if [[ -n "${OS_ON:-}" ]]; then DETECTED_OSES["${OS_ON}"]=Windows; fi
         read -ra ESP_PARTITIONS <<< "${ESPS:-}"; unset PARTITION_SCHEME ESP_REUSE SHRINK_PARTITION
         ROOT_PARTITION="${RESUME_FOUND_PARTITION:-}" ESP_PARTITION="${READ_ESP:-}" SWAP_PARTITION="${READ_SWAP:-}" ROOT_UUID=old
         _LUKS_PASSPHRASE=old
@@ -193,6 +209,9 @@ export RESUME_FOUND_PARTITION=/dev/dysk5
 assert_eq "the disk it was found on: goes on with that partition, asks for no scheme" \
     "menu:Select Target Disk|box:Resuming => rc=0 auto esp=/dev/dysk1 root=/dev/dysk5 swap=/dev/dysk3 uuid=old passphrase" \
     "$(READ_ESP=/dev/dysk1 READ_SWAP=/dev/dysk3 _screen /dev/dysk)"
+assert_contains "next to Windows on the same disk: dual-boot, or GRUB would not list it" "=> rc=0 dual-boot esp=/dev/dysk1 root=/dev/dysk5" \
+    "$(OS_ON=/dev/dysk4 READ_ESP=/dev/dysk1 _screen /dev/dysk)"
+assert_contains "the half-installed system itself is not another one" "=> rc=0 auto esp=/dev/dysk1" "$(OS_ON=/dev/dysk5 READ_ESP=/dev/dysk1 _screen /dev/dysk)"
 assert_eq "the only ESP of the disk is taken when nothing says which" \
     "menu:Select Target Disk|box:Resuming => rc=0 auto esp=/dev/dysk1 root=/dev/dysk5 swap= uuid=old passphrase" \
     "$(ESPS="/dev/dysk1 /dev/inny1" _screen /dev/dysk)"

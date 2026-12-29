@@ -202,6 +202,7 @@ screen_progress() {
             # Re-mount filesystems if disks phase is skipped (needed after reboot/resume)
             if [[ "${phase_name}" == "disks" ]]; then
                 mount_filesystems
+                log_relocate_to_target
                 checkpoint_migrate_to_target
                 _save_config_to_target
             fi

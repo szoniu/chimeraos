@@ -192,6 +192,13 @@ ensure_dependencies() {
         missing_pkgs+=("chimera-install-scripts")
     fi
 
+    # Before the first question about a passphrase, and before the disk is partitioned
+    if ! command -v cryptsetup &>/dev/null && \
+       { [[ "${LUKS_ENABLED:-no}" == "yes" ]] || [[ "${MODE:-}" == "resume" && -n "$(_closed_luks_partitions)" ]]; }; then
+        missing_tools+=("cryptsetup")
+        missing_pkgs+=("cryptsetup")
+    fi
+
     if [[ ${#missing_pkgs[@]} -eq 0 ]]; then
         einfo "All dependencies satisfied"
         return 0
@@ -281,6 +288,18 @@ checkpoint_reached() {
 checkpoint_clear() {
     rm -rf "${CHECKPOINT_DIR}"
     einfo "All checkpoints cleared"
+}
+
+# checkpoint_drop_from — Forget phase $1 and every later one
+#
+# Called when the target is emptied for the base system: the kernel, the accounts and
+# the rest go with it, and their checkpoints must not say otherwise.
+checkpoint_drop_from() {
+    local cp_name seen=0
+    for cp_name in "${CHECKPOINTS[@]}"; do
+        if [[ "${cp_name}" == "$1" ]]; then seen=1; fi
+        if [[ ${seen} -eq 1 ]]; then rm -f "${CHECKPOINT_DIR:?}/${cp_name:?}"; fi
+    done
 }
 
 # checkpoint_validate — Check if a checkpoint's artifact actually exists

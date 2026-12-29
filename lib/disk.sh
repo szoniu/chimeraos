@@ -381,6 +381,17 @@ _plan_luks_setup() {
         cryptsetup luksOpen "${part}" "${LUKS_NAME}"
 }
 
+# _ask_passphrase — Ask for the passphrase of partition $1 (try $2)
+# During the phases stderr can go to the log, and whiptail draws on stderr.
+_ask_passphrase() {
+    local text="Enter the passphrase for the encrypted partition\n$1 (try $2 of 3):"
+    if { true >&4; } 2>/dev/null; then
+        dialog_passwordbox "LUKS Passphrase" "${text}" 2>&4
+    else
+        dialog_passwordbox "LUKS Passphrase" "${text}"
+    fi
+}
+
 # luks_open_for_resume — Open the container of an installation being continued
 luks_open_for_resume() {
     local part="${LUKS_PARTITION:-}"
@@ -394,13 +405,19 @@ luks_open_for_resume() {
         return 1
     fi
 
-    local passphrase="${_LUKS_PASSPHRASE:-}"
-    if [[ -z "${passphrase}" ]]; then
-        passphrase=$(dialog_passwordbox "LUKS Passphrase" \
-            "Enter the passphrase for the encrypted partition\n${part}:") || return 1
-    fi
-    # Through a pipe, never as an argument: those are visible to every user
-    printf '%s' "${passphrase}" | cryptsetup open --type luks --key-file - "${part}" "${LUKS_NAME}" || return 1
+    # Known from the scan of --resume, or asked for: three tries, as a typing error is
+    # no reason to end the installation
+    local passphrase="${_LUKS_PASSPHRASE:-}" attempt opened=0
+    for attempt in 1 2 3; do
+        if [[ -z "${_LUKS_PASSPHRASE:-}" ]]; then passphrase=$(_ask_passphrase "${part}" "${attempt}") || return 1; fi
+        # Through a pipe, never as an argument: those are visible to every user
+        if printf '%s' "${passphrase}" | cryptsetup open --type luks --key-file - "${part}" "${LUKS_NAME}"; then
+            opened=1
+            break
+        fi
+        if [[ -n "${_LUKS_PASSPHRASE:-}" ]]; then break; fi
+    done
+    [[ ${opened} -eq 1 ]] || return 1
     _LUKS_OPENED=1
     einfo "Opened LUKS container ${part} as /dev/mapper/${LUKS_NAME}"
 }
@@ -932,9 +949,13 @@ unmount_filesystems() {
 }
 
 # get_uuid — Get UUID of a partition
+# Only a bare UUID counts: the blkid of busybox ignores the options and prints a line
+# with the device name in it, which is different after every reboot.
 get_uuid() {
-    local partition="$1"
-    blkid -s UUID -o value "${partition}" 2>/dev/null
+    local uuid
+    uuid=$(blkid -s UUID -o value "$1" 2>/dev/null) || return 1
+    [[ "${uuid}" =~ ^[A-Za-z0-9-]+$ ]] || return 1
+    printf '%s\n' "${uuid}"
 }
 
 # get_partuuid — Get PARTUUID of a partition

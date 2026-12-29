@@ -97,6 +97,23 @@ _trap() {
 assert_eq "a container this run has opened is closed" "1" "$(_trap '_LUKS_OPENED=1')"
 assert_eq "one that was open before is not" "0" "$(_trap ':')"
 
+echo "=== A mistyped passphrase ==="
+# _types <answers...> — the code wants a block device; nothing here opens it
+BLK=$(command lsblk -dnpo NAME 2>/dev/null | head -1) || true
+if [[ -b "${BLK:-}" ]]; then
+    _types() {
+        ( LUKS_NAME=no-such-name LUKS_ENABLED=yes LUKS_PARTITION="${BLK}" _LUKS_PASSPHRASE="${KNOWN:-}"; printf '%s\n' "$@" > "${T}/answers"; : > "${T}/tried"
+          dialog_passwordbox() { head -1 "${T}/answers"; sed -i 1d "${T}/answers"; }
+          cryptsetup() { local p; p=$(cat); echo "${p}" >> "${T}/tried"; [[ "${p}" == good ]]; }
+          if luks_open_for_resume >/dev/null 2>&1; then echo "opened"; else echo "gave up"; fi; paste -sd, "${T}/tried" ) | paste -sd' '
+    }
+    assert_eq "asks again" "opened bad,good" "$(_types bad good)"
+    assert_eq "…three times at most" "gave up a,b,c" "$(_types a b c good)"
+    assert_eq "one known from the scan is not asked about" "gave up old" "$(KNOWN=old _types good)"
+else
+    echo "  SKIP: no block device on this machine"
+fi
+
 echo "=== Only our container is closed ==="
 _closes() {
     ( ON="$1" LUKS_ENABLED=yes LUKS_PARTITION=/dev/dysk2 SWAP_TYPE=none; export PROC_MOUNTS=/dev/null
