@@ -253,7 +253,7 @@ _scan_encrypted() {
         RESUME_PROBLEM="These partitions are encrypted, and cryptsetup is not installed on this live system: ${parts[*]}. Install it and run --resume again."
         return 1
     fi
-    if [[ -e "/dev/mapper/${name}" ]]; then
+    if [[ -e "${MAPPER_DIR}/${name}" ]]; then
         RESUME_PROBLEM="/dev/mapper/${name} is in use by $(luks_backing_device "${name}"), so ${parts[*]} cannot be opened. Close it (cryptsetup close ${name}) and run --resume again."
         return 1
     fi

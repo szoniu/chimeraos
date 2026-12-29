@@ -17,6 +17,9 @@ readonly INSTALLER_NAME="Chimera Linux TUI Installer"
 : "${CONFIG_ON_TARGET:=/tmp/chimera-installer.conf}"
 # Name of the encrypted root. Fixed: the installed system is configured with it.
 LUKS_NAME="cryptroot"
+# Where to look whether a name is taken. Tests use a directory of their own: the
+# machine they run on may have a cryptroot, and it must neither be seen nor touched.
+MAPPER_DIR="/dev/mapper"
 
 # Partition sizes (MiB)
 readonly ESP_SIZE_MIB=512

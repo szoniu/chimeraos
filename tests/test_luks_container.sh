@@ -16,6 +16,8 @@ export LOG_FILE="${T}/test.log" CHECKPOINT_DIR="${T}/cp" MOUNTPOINT="${T}/mnt" D
 : > "${LOG_FILE}"
 for _m in constants logging utils resume dialog config disk; do source "${LIB_DIR}/${_m}.sh"; done
 source "${TUI_DIR}/disk_select.sh"
+# Not /dev/mapper: this machine may have a cryptroot of its own
+MAPPER_DIR="${T}/mapper"; mkdir -p "${MAPPER_DIR}" "${T}/busy"; : > "${T}/busy/${LUKS_NAME}"
 
 PASS=0
 FAIL=0
@@ -66,27 +68,25 @@ assert_eq "dual-boot without encryption, over a container left open by an earlie
 assert_eq "dual-boot, another system on the same disk" "theirs" "$(_ours /dev/dysk3 dual-boot /dev/dysk5)"
 assert_eq "nothing is open" "theirs" "$(_ours "" auto)"
 
-# These need a node under /dev/mapper. It is only looked at: cryptsetup is a stub.
-if [[ -e /dev/mapper/control ]]; then
-    _busy() { ( LUKS_NAME=control LUKS_ENABLED="$1" ON=/dev/inny2; _refuse_busy_mapping ) >/dev/null 2>"${T}/err" && echo goes on || echo stops; }
-    assert_eq "the name is taken: stop before anything is written" "stops 1" "$(_busy yes) $(grep -c 'in use by another disk (/dev/inny2)' "${T}/err")"
-    assert_eq "no encryption chosen: not our business" "goes on" "$(_busy no)"
-    # The real disk_execute_plan: nothing of the plan may run
-    out=$( ( LUKS_NAME=control LUKS_ENABLED=yes ON=/dev/inny2 TARGET_DISK=/dev/dysk PARTITION_SCHEME=auto FILESYSTEM=ext4 SWAP_TYPE=none
-             cleanup_target_disk() { echo cleanup; }; release_mountpoint() { :; }; try() { echo "RUN $1"; }
-             disk_execute_plan ) 2>/dev/null || echo stopped )
-    assert_eq "the plan stops after the cleanup" "cleanup stopped" "$(grep -v INFO <<< "${out}" | paste -sd' ')"
-else
-    echo "  SKIP: no /dev/mapper on this machine"
-fi
-NODE=$(find /dev/mapper -maxdepth 1 \( -type b -o -type l \) 2>/dev/null | head -1) || true
+_busy() { ( MAPPER_DIR="${T}/busy" LUKS_ENABLED="$1" ON=/dev/inny2; _refuse_busy_mapping ) >/dev/null 2>"${T}/err" && echo goes on || echo stops; }
+assert_eq "the name is taken: stop before anything is written" "stops 1" "$(_busy yes) $(grep -c 'in use by another disk (/dev/inny2)' "${T}/err")"
+assert_eq "no encryption chosen: not our business" "goes on" "$(_busy no)"
+assert_eq "the name is free" "goes on" "$( ( LUKS_ENABLED=yes; _refuse_busy_mapping ) >/dev/null 2>&1 && echo goes on || echo stops )"
+# The real disk_execute_plan: nothing of the plan may run
+out=$( ( MAPPER_DIR="${T}/busy" LUKS_ENABLED=yes ON=/dev/inny2 TARGET_DISK=/dev/dysk PARTITION_SCHEME=auto FILESYSTEM=ext4 SWAP_TYPE=none
+         cleanup_target_disk() { echo cleanup; }; release_mountpoint() { :; }; try() { echo "RUN $1"; }
+         disk_execute_plan ) 2>/dev/null || echo stopped )
+assert_eq "the plan stops after the cleanup" "cleanup stopped" "$(grep -v INFO <<< "${out}" | paste -sd' ')"
+# An open mapping is a block device. Any will do: it is only looked at, cryptsetup is a stub.
+NODE=$(find /dev -type b 2>/dev/null | head -1) || true
 if [[ -b "${NODE:-}" ]]; then
-    _open() { ( LUKS_NAME="${NODE##*/}" LUKS_ENABLED=yes LUKS_PARTITION="${NODE}" ON="$1"; : > "${T}/done"
+    mkdir -p "${T}/open"; ln -s "${NODE}" "${T}/open/${LUKS_NAME}"
+    _open() { ( MAPPER_DIR="${T}/open" LUKS_ENABLED=yes LUKS_PARTITION="${NODE}" ON="$1"; : > "${T}/done"
                 if luks_open_for_resume >/dev/null 2>&1; then echo "accepted"; else echo "refused"; fi; grep -c 'cryptsetup open' "${T}/done" ) | paste -sd' '; }
     assert_eq "--resume: an open mapping on our partition is taken" "accepted 0" "$(_open "${NODE}")"
     assert_eq "--resume: one of the same name elsewhere is not" "refused 0" "$(_open /dev/inny2)"
 else
-    echo "  SKIP: no block device under /dev/mapper on this machine"
+    echo "  SKIP: no block device on this machine"
 fi
 
 echo "=== The exit trap ==="

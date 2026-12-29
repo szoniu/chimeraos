@@ -24,6 +24,8 @@ export TMPDIR="${T}"
 : > "${LOG_FILE}"
 
 for _m in constants logging utils resume dialog config hardware disk; do source "${LIB_DIR}/${_m}.sh"; done
+# Not /dev/mapper: this machine may have a cryptroot of its own
+MAPPER_DIR="${T}/mapper"; mkdir -p "${MAPPER_DIR}" "${T}/busy"
 
 PASS=0
 FAIL=0
@@ -292,11 +294,10 @@ unset -f dialog_menu
 # ---------------------------------------------------------------------------
 # A right passphrase cannot work while the name belongs to another disk
 _reset; _disk sda sda2:crypto_LUKS:L1; _install sda2 "" 1; echo sda2 > "${T}/answers"
-if [[ -e /dev/mapper/control ]]; then
-    LUKS_NAME=control; rc=0; try_resume_from_disk >/dev/null 2>&1 || rc=$?
-    assert_eq "the name is taken: code 3 without asking for a passphrase" "3 no" "${rc} $([[ -e "${T}/asked" ]] && echo yes || echo no)"
-    assert_contains "…with the reason and the way out" "cryptsetup close control" "${RESUME_PROBLEM}"
-fi
+: > "${T}/busy/${LUKS_NAME}"
+rc=0; MAPPER_DIR="${T}/busy" try_resume_from_disk >/dev/null 2>&1 || rc=$?
+assert_eq "the name is taken: code 3 without asking for a passphrase" "3 no" "${rc} $([[ -e "${T}/asked" ]] && echo yes || echo no)"
+assert_contains "…with the reason and the way out" "cryptsetup close ${LUKS_NAME}" "${RESUME_PROBLEM}"
 _reset; _disk sda sda2:crypto_LUKS:L1; _install sda2 "" 1; echo sda2 > "${T}/answers"
 rc=0; DRY_RUN=1 try_resume_from_disk >/dev/null 2>&1 || rc=$?
 assert_eq "a dry run opens nothing" "3 0" "${rc} $(wc -l < "${OPENED}")"

@@ -28,6 +28,8 @@ source "${LIB_DIR}/dialog.sh"
 source "${LIB_DIR}/config.sh"
 source "${LIB_DIR}/disk.sh"
 source "${TUI_DIR}/disk_select.sh"
+# Not /dev/mapper: this machine may have a cryptroot of its own
+MAPPER_DIR="${TEST_TMPDIR}/mapper"; mkdir -p "${MAPPER_DIR}" "${TEST_TMPDIR}/busy"; : > "${TEST_TMPDIR}/busy/${LUKS_NAME}"
 
 PASS=0
 FAIL=0
@@ -128,6 +130,7 @@ _run() {
             SHRINK_PARTITION="${TARGET_DISK}3" SHRINK_PARTITION_FSTYPE=ext4 SHRINK_NEW_SIZE_MIB=30000
         fi
         LUKS_ENABLED=no; if [[ -n "${LUKS:-}" ]]; then LUKS_ENABLED=yes; fi
+        if [[ -n "${BUSY:-}" ]]; then MAPPER_DIR="${TEST_TMPDIR}/busy"; fi
         disk_execute_plan > "${TEST_TMPDIR}/out" 2>&1
         echo "ROOT=${ROOT_PARTITION:-} LUKS=${LUKS_PARTITION:-}" >> "${DONE}"
     ) || echo "ABORTED" >> "${DONE}"
@@ -168,6 +171,11 @@ assert_eq "partitions 1,2,4: container on 3, mkfs inside it" "${_luks_ok}" "$(LU
 # created a moment ago has nothing worth opening.
 assert_eq "an old LUKS header in the free space does not skip luksFormat" "${_luks_ok}" \
     "$(LUKS=1 STALE_SIGNATURE=crypto_LUKS _run hole)"
+# The computer the installer runs on has a cryptroot already
+assert_eq "the name is taken: abort, nothing formatted" "ABORTED" "$(BUSY=1 LUKS=1 _run hole)"
+assert_eq "... with a reason, before changing the table" "said why, partitions: 3" "$(_refused "is in use by another disk")"
+assert_eq "without encryption the name does not matter" \
+    "mkfs.ext4 dysk3|ROOT=dysk3 LUKS=" "$(BUSY=1 _run hole)"
 
 # ---------------------------------------------------------------------------
 echo "=== Dual-boot: refuse before formatting when the result is unclear ==="

@@ -398,7 +398,7 @@ luks_open_for_resume() {
 
     [[ "${LUKS_ENABLED:-no}" == "yes" ]] || return 0
     [[ -b "${part}" ]] || return 1
-    if [[ -b "/dev/mapper/${LUKS_NAME}" ]]; then
+    if [[ -b "${MAPPER_DIR}/${LUKS_NAME}" ]]; then
         # An open mapping of the same name can belong to another disk (void#46)
         same_device "$(luks_backing_device "${LUKS_NAME}")" "${part}" && return 0
         eerror "/dev/mapper/${LUKS_NAME} is open, but not on ${part}. Close it first (cryptsetup close ${LUKS_NAME})"
@@ -429,7 +429,7 @@ _LUKS_OPENED=0
 # luks_close — Close a container, by default the one this installation uses
 luks_close() {
     local name="${1:-${LUKS_NAME}}"
-    [[ -b "/dev/mapper/${name}" && "${DRY_RUN:-0}" != "1" ]] || return 0
+    [[ -b "${MAPPER_DIR}/${name}" && "${DRY_RUN:-0}" != "1" ]] || return 0
     cryptsetup close "${name}" 2>/dev/null \
         || ewarn "Could not close LUKS container ${name}"
     _LUKS_OPENED=0
@@ -455,7 +455,7 @@ _mapping_is_ours() {
 # ends with mkfs on /dev/mapper/<name> (void#46).
 _refuse_busy_mapping() {
     local node="/dev/mapper/${LUKS_NAME}"
-    [[ "${LUKS_ENABLED:-no}" == "yes" && "${DRY_RUN:-0}" != "1" && -e "${node}" ]] || return 0
+    [[ "${LUKS_ENABLED:-no}" == "yes" && "${DRY_RUN:-0}" != "1" && -e "${MAPPER_DIR}/${LUKS_NAME}" ]] || return 0
     die "${node} is in use by another disk ($(luks_backing_device "${LUKS_NAME}")). Close it (cryptsetup close ${LUKS_NAME}) and start again. Nothing was changed."
 }
 
@@ -493,14 +493,14 @@ cleanup_target_disk() {
     # Close LUKS containers — only one the plan is about to replace. One of the same
     # name on another disk, or beside us in dual-boot, is somebody else's, and so are
     # the processes using it (void#46).
-    if [[ -b /dev/mapper/cryptroot ]] && _mapping_is_ours; then
+    if [[ -b "${MAPPER_DIR}/cryptroot" ]] && _mapping_is_ours; then
         # Kill any processes still using the mapper device
         fuser -km /dev/mapper/cryptroot 2>/dev/null || true
         sleep 1
         umount /dev/mapper/cryptroot 2>/dev/null || true
         cryptsetup luksClose cryptroot 2>/dev/null && einfo "Closed LUKS: cryptroot" || true
         # Retry if still open
-        if [[ -b /dev/mapper/cryptroot ]]; then
+        if [[ -b "${MAPPER_DIR}/cryptroot" ]]; then
             sleep 2
             cryptsetup luksClose cryptroot 2>/dev/null && einfo "Closed LUKS: cryptroot (retry)" || \
                 ewarn "Could not close LUKS container — may need manual intervention"
