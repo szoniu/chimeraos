@@ -23,10 +23,13 @@ export NON_INTERACTIVE=1
 source "${LIB_DIR}/constants.sh"
 source "${LIB_DIR}/logging.sh"
 source "${LIB_DIR}/utils.sh"
+source "${LIB_DIR}/resume.sh"
 source "${LIB_DIR}/dialog.sh"
 source "${LIB_DIR}/config.sh"
 source "${LIB_DIR}/disk.sh"
 source "${TUI_DIR}/disk_select.sh"
+# Not /dev/mapper: this machine may have a cryptroot of its own
+MAPPER_DIR="${TEST_TMPDIR}/mapper"; mkdir -p "${MAPPER_DIR}" "${TEST_TMPDIR}/busy"; : > "${TEST_TMPDIR}/busy/${LUKS_NAME}"
 
 PASS=0
 FAIL=0
@@ -81,6 +84,7 @@ blkid() { [[ -n "${STALE_SIGNATURE:-}" ]] && echo "${STALE_SIGNATURE}"; return 0
 # The kernel's view. udev re-reads the table on its own, and for a moment some
 # partitions are missing: the first list here lacks the last one.
 lsblk() {
+    if [[ "$1" == -nsrpo ]]; then echo "${TARGET_DISK} disk"; return 0; fi
     local table
     table="$("${SFDISK}" --dump "${TARGET_DISK}" \
         | awk -v i="${TARGET_DISK}" 'index($1, i) == 1 { print $1, "part" }')"
@@ -126,6 +130,7 @@ _run() {
             SHRINK_PARTITION="${TARGET_DISK}3" SHRINK_PARTITION_FSTYPE=ext4 SHRINK_NEW_SIZE_MIB=30000
         fi
         LUKS_ENABLED=no; if [[ -n "${LUKS:-}" ]]; then LUKS_ENABLED=yes; fi
+        if [[ -n "${BUSY:-}" ]]; then MAPPER_DIR="${TEST_TMPDIR}/busy"; fi
         disk_execute_plan > "${TEST_TMPDIR}/out" 2>&1
         echo "ROOT=${ROOT_PARTITION:-} LUKS=${LUKS_PARTITION:-}" >> "${DONE}"
     ) || echo "ABORTED" >> "${DONE}"
@@ -166,6 +171,11 @@ assert_eq "partitions 1,2,4: container on 3, mkfs inside it" "${_luks_ok}" "$(LU
 # created a moment ago has nothing worth opening.
 assert_eq "an old LUKS header in the free space does not skip luksFormat" "${_luks_ok}" \
     "$(LUKS=1 STALE_SIGNATURE=crypto_LUKS _run hole)"
+# The computer the installer runs on has a cryptroot already
+assert_eq "the name is taken: abort, nothing formatted" "ABORTED" "$(BUSY=1 LUKS=1 _run hole)"
+assert_eq "... with a reason, before changing the table" "said why, partitions: 3" "$(_refused "is in use by another disk")"
+assert_eq "without encryption the name does not matter" \
+    "mkfs.ext4 dysk3|ROOT=dysk3 LUKS=" "$(BUSY=1 _run hole)"
 
 # ---------------------------------------------------------------------------
 echo "=== Dual-boot: refuse before formatting when the result is unclear ==="
@@ -224,8 +234,8 @@ _wizard() {
         # Left over from an earlier pass over another disk
         LUKS_PARTITION=/dev/other8 SWAP_PARTITION=/dev/other9
         SHRINK_PARTITION=/dev/other7 SHRINK_PARTITION_FSTYPE=ntfs SHRINK_NEW_SIZE_MIB=100
-        checkpoint_reached() { [[ "$1" == "${REACHED:-}" ]]; }
-        _resume_target_has_system() { [[ -n "${HAS_SYSTEM:-}" ]]; }
+        # The disk under a partition
+        lsblk() { if [[ "$1" == -nsrpo ]]; then echo "$(_partition_to_disk "${*: -1}") disk"; fi; }
         screen_disk_select >/dev/null 2>&1 || true
         rc=0; screen_disk_select >/dev/null 2>&1 || rc=$?
         left=""
@@ -242,18 +252,6 @@ assert_eq "an existing partition confirmed with ERASE is kept" "rc=0 ROOT_PARTIT
     "$(_wizard /dev/dysk dual-boot existing /dev/dysk2 no /dev/dysk dual-boot existing /dev/dysk2 ERASE)"
 assert_eq "dual-boot, then the whole disk: nothing left over" "rc=0" \
     "$(_wizard /dev/dysk dual-boot existing /dev/dysk2 ERASE /dev/dysk auto ERASE)"
-_new=(/dev/dysk dual-boot new /dev/dysk dual-boot new)
-_kept="rc=0 ROOT_PARTITION=/dev/dysk5 LUKS_PARTITION=/dev/other8 SWAP_PARTITION=/dev/other9"
-assert_eq "--resume after the disks phase: goes on with that partition" "${_kept}" \
-    "$(RESUME_FOUND_PARTITION=/dev/dysk5 REACHED=disks _wizard "${_new[@]}")"
-assert_eq "--resume onto an installed system: goes on with that partition" "${_kept}" \
-    "$(RESUME_FOUND_PARTITION=/dev/dysk5 HAS_SYSTEM=1 _wizard "${_new[@]}")"
-assert_eq "... and does not ask to shrink anything" "${_kept}" \
-    "$(RESUME_FOUND_PARTITION=/dev/dysk5 REACHED=disks FREE=0 _wizard "${_new[@]}")"
-# A run started from an installed Linux and stopped early leaves its checkpoints
-# in that system's /tmp. Finding them there does not make the partition ours.
-assert_eq "--resume, only early checkpoints: 'new' does not mean that partition" "rc=0" \
-    "$(RESUME_FOUND_PARTITION=/dev/dysk5 REACHED=preflight _wizard "${_new[@]}")"
 
 echo ""
 echo "=== Results ==="

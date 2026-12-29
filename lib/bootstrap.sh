@@ -2,6 +2,51 @@
 # bootstrap.sh — chimera-bootstrap and apk operations
 source "${LIB_DIR}/protection.sh"
 
+_BOOTSTRAP_STASH=""
+
+# _bootstrap_stash — Take what the disks phase has put on the target out of the way
+#
+# The target has to be empty for the bootstrap, and by then it holds the checkpoints,
+# the config for --resume and the log. Deleted along with the rest, the log took the
+# installer down: its directory was gone, and the next message could not be written.
+_bootstrap_stash() {
+    local stash
+    stash=$(mktemp -d "${TMPDIR:-/tmp}/chimera-stash.XXXXXX") || die "Cannot create a temporary directory"
+    _BOOTSTRAP_STASH="${stash}"
+    if [[ "${CHECKPOINT_DIR}" == "${MOUNTPOINT}"/* ]]; then
+        mkdir -p "${stash}/checkpoints"
+        cp -a "${CHECKPOINT_DIR}/." "${stash}/checkpoints/" 2>/dev/null || true
+        CHECKPOINT_DIR="${stash}/checkpoints"
+        export CHECKPOINT_DIR
+        checkpoint_drop_from bootstrap
+    fi
+    local var
+    for var in LOG_FILE SKIPPED_LOG; do
+        [[ "${!var:-}" == "${MOUNTPOINT}"/* ]] || continue
+        cat "${!var}" > "${stash}/${var}" 2>/dev/null || true
+        printf -v "${var}" '%s' "${stash}/${var}"
+        export "${var?}"
+    done
+}
+
+# _bootstrap_unstash — Put it back, and mount what the cleanup has unmounted
+#
+# The other subvolumes of a btrfs too: without them /home was written into @, where
+# the empty @home hides it from the first boot on.
+_bootstrap_unstash() {
+    mount_filesystems
+    # With /var/log on a subvolume of its own both logs are still there; the copy has it all
+    if [[ -n "${_BOOTSTRAP_STASH:-}" ]]; then rm -f "${MOUNTPOINT}/var/log/chimera-installer.log" "${MOUNTPOINT}/var/log/chimera-installer-skipped.log"; fi
+    if [[ -s "${SKIPPED_LOG:-}" && "${SKIPPED_LOG}" != "${MOUNTPOINT}"/* ]]; then
+        mkdir -p "${MOUNTPOINT}/var/log"
+        cat "${SKIPPED_LOG}" >> "${MOUNTPOINT}/var/log/chimera-installer-skipped.log" || true
+    fi
+    log_relocate_to_target
+    checkpoint_migrate_to_target
+    _save_config_to_target
+    if [[ -n "${_BOOTSTRAP_STASH:-}" ]]; then rm -rf "${_BOOTSTRAP_STASH}"; _BOOTSTRAP_STASH=""; fi
+}
+
 # bootstrap_install — Install base Chimera Linux system
 bootstrap_install() {
     einfo "Installing Chimera Linux base system..."
@@ -15,21 +60,37 @@ bootstrap_install() {
     # If retrying after a failed attempt, or ESP/config created dirs, clean up
     if [[ -d "${MOUNTPOINT}" ]] && [[ -n "$(ls -A "${MOUNTPOINT}" 2>/dev/null)" ]]; then
         ewarn "Target directory ${MOUNTPOINT} is not empty — cleaning up"
+        _bootstrap_stash
 
         # Unmount ALL nested mounts (including ESP — will re-mount after bootstrap)
         local -a nested_mounts
         readarray -t nested_mounts < <(awk -v mp="${MOUNTPOINT}" \
             '$2 ~ "^"mp"/" {print $2}' \
-            /proc/mounts 2>/dev/null | sort -r)
+            "${PROC_MOUNTS:-/proc/mounts}" 2>/dev/null | sort -r)
         local m
         for m in "${nested_mounts[@]}"; do
             [[ -z "${m}" ]] && continue
             umount -l "${m}" 2>/dev/null || true
         done
 
+        # rm goes through whatever is still mounted: a shared ESP, @home
+        if awk -v mp="${MOUNTPOINT}" '$2 ~ "^"mp"/" { found = 1 } END { exit !found }' "${PROC_MOUNTS:-/proc/mounts}" 2>/dev/null; then
+            die "Something under ${MOUNTPOINT} cannot be unmounted — nothing was deleted. Reboot the live system and run --resume."
+        fi
+
         # Remove ALL contents (chimera-bootstrap needs a truly empty directory)
         find "${MOUNTPOINT}" -mindepth 1 -maxdepth 1 \
             -exec rm -rf {} + 2>/dev/null || true
+    fi
+
+    # Back at once, when chimera-bootstrap accepts a target with files in it: it needs
+    # the network more than any other phase, and without this a failure left nothing
+    # for --resume to find. An older one gets them after it is done, or on the way out
+    # (cleanup in install.sh).
+    local -a force=()
+    if chimera-bootstrap -h 2>&1 | grep -E '^ *-f ' >/dev/null; then
+        force=(-f)
+        _bootstrap_unstash
     fi
 
     # chimera-bootstrap installs base-full by default
@@ -37,21 +98,13 @@ bootstrap_install() {
     # without -l = network install (downloads latest)
     if has_network; then
         try "Bootstrap Chimera Linux (network)" \
-            chimera-bootstrap "${MOUNTPOINT}"
+            chimera-bootstrap "${force[@]}" "${MOUNTPOINT}"
     else
         try "Bootstrap Chimera Linux (local/offline)" \
-            chimera-bootstrap -l "${MOUNTPOINT}"
+            chimera-bootstrap "${force[@]}" -l "${MOUNTPOINT}"
     fi
 
-    # Re-mount ESP if it was unmounted during cleanup
-    if [[ -n "${ESP_PARTITION:-}" ]]; then
-        local esp_path="${MOUNTPOINT}/boot/efi"
-        [[ "${BOOTLOADER_TYPE:-grub}" == "systemd-boot" ]] && esp_path="${MOUNTPOINT}/boot"
-        mkdir -p "${esp_path}"
-        if ! mountpoint -q "${esp_path}" 2>/dev/null; then
-            mount "${ESP_PARTITION}" "${esp_path}" 2>/dev/null || true
-        fi
-    fi
+    if [[ ${#force[@]} -eq 0 ]]; then _bootstrap_unstash; fi
 
     einfo "Base system installed to ${MOUNTPOINT}"
 }

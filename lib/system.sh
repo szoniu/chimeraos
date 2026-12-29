@@ -367,7 +367,7 @@ system_finalize() {
 
     # Clean up installer artifacts from target disk
     rm -rf "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" 2>/dev/null || true
-    rm -f "${MOUNTPOINT}/tmp/$(basename "${CONFIG_FILE}")" 2>/dev/null || true
+    rm -f "${MOUNTPOINT}${CONFIG_ON_TARGET}" 2>/dev/null || true
 
     einfo "System finalization complete"
 }

@@ -292,7 +292,7 @@ ps aux | grep -E "tee|apk|chimera"
 - **Blad** — menu: Retry / Shell / Continue / Log / Abort
 - **Awaria** — checkpointy faz, wznowienie od ostatniego kroku
 - **Log** — `/tmp/chimera-installer.log`
-- **Wznowienie** — po awarii/restarcie: `./install.sh --resume` skanuje dyski, odzyskuje config i checkpointy, i wznawia od ostatniego ukonczonego kroku
+- **Wznowienie** — po awarii/restarcie: `./install.sh --resume` skanuje dyski, odzyskuje config i checkpointy, i wznawia od ostatniego ukonczonego kroku. Nigdy nie partycjonuje ani nie formatuje: montuje znalezioną instalację (zaszyfrowaną po podaniu hasła) albo kończy komunikatem; inna kolejność dysków po restarcie nie szkodzi
 
 ## Roznice vs inne installery
 

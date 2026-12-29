@@ -22,36 +22,77 @@ readonly -a INSTALL_PHASES=(
     "finalize|Finalization"
 )
 
+# 1 = the disk holds an installation being continued: mount it, never partition it
+_KEEP_DISK=0
+
 # _save_config_to_target — Persist config file to target disk for --resume recovery
 _save_config_to_target() {
     if [[ -n "${MOUNTPOINT:-}" ]] && mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
-        config_save "${MOUNTPOINT}/tmp/$(basename "${CONFIG_FILE}")"
+        # Device names change between boots, UUIDs do not
+        ROOT_UUID=$(get_uuid "${ROOT_PARTITION:-}") || ROOT_UUID=""
+        ESP_UUID=$(get_uuid "${ESP_PARTITION:-}") || ESP_UUID=""
+        SWAP_UUID=""
+        if [[ "${SWAP_TYPE:-}" == "partition" ]]; then
+            SWAP_UUID=$(get_uuid "${SWAP_PARTITION:-}") || SWAP_UUID=""
+        fi
+        export ROOT_UUID ESP_UUID SWAP_UUID
+        config_save "${MOUNTPOINT}${CONFIG_ON_TARGET}"
     fi
+}
+
+# _past_disks_phase — did the run these checkpoints come from get to the disk?
+# Any later checkpoint proves it, also when `disks` itself is missing.
+_past_disks_phase() {
+    local cp_name
+    for cp_name in "${CHECKPOINTS[@]}"; do
+        if [[ "${cp_name}" != "preflight" ]] && checkpoint_reached "${cp_name}"; then return 0; fi
+    done
+    return 1
+}
+
+# _require_kept_disk — Stop unless the installation being continued is mounted
+#
+# Not being able to look at it is a reason to stop, never to format it. Going on
+# would also validate the checkpoints against an empty directory and drop them,
+# and then every phase would run again over a finished system.
+_require_kept_disk() {
+    [[ "${DRY_RUN:-0}" != "1" ]] || return 0
+    if same_device "$(_mounted_root_device)" "${ROOT_PARTITION:-}"; then return 0; fi
+    die "The interrupted installation on '${ROOT_PARTITION:-?}' cannot be mounted. Nothing was changed. To install from scratch, run ./install.sh"
+}
+
+# _adopt_mounted_progress — Is the root left mounted at MOUNTPOINT of THIS run?
+#
+# An earlier attempt in the same session leaves it there with its checkpoints.
+# They count only for the partition (or, before partitioning, the disk) chosen
+# now. What belongs to another disk is not asked about and not touched: the disks
+# phase unmounts it, and --resume can still find it (chimeraos#6).
+_adopt_mounted_progress() {
+    local mounted dir="${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
+    mounted=$(_mounted_root_device)
+    [[ -n "${mounted}" ]] && compgen -G "${dir}/*" >/dev/null || return 1
+    if [[ -n "${ROOT_PARTITION:-}" ]]; then
+        is_on_partition "${mounted}" "${ROOT_PARTITION}" || return 1
+    else
+        same_device "$(whole_disk_of "${mounted}")" "${TARGET_DISK:-}" || return 1
+    fi
+    # A finished system mounted there is not progress, and checkpoints from before the
+    # disks phase are none either
+    if [[ -e "${dir}/finalize" ]]; then return 1; fi
+    local plain="${CHECKPOINT_DIR}"
+    CHECKPOINT_DIR="${dir}"
+    if ! _past_disks_phase; then CHECKPOINT_DIR="${plain}"; return 1; fi
+    export CHECKPOINT_DIR
 }
 
 # _detect_and_handle_resume — Check for previous progress and ask user
 # Returns 0 if resuming, 1 if starting fresh
 _detect_and_handle_resume() {
-    local has_checkpoints=0
-
-    # Check /tmp checkpoints
-    if [[ -d "${CHECKPOINT_DIR}" ]] && ls "${CHECKPOINT_DIR}/"* &>/dev/null 2>&1; then
-        has_checkpoints=1
-    fi
-
-    # Check target disk checkpoints
-    local target_checkpoint_dir="${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}"
-    if [[ -d "${target_checkpoint_dir}" ]] && ls "${target_checkpoint_dir}/"* &>/dev/null 2>&1; then
-        has_checkpoints=1
-        # Adopt target checkpoints if they exist and /tmp ones don't
-        if [[ ! -d "${CHECKPOINT_DIR}" ]] || ! ls "${CHECKPOINT_DIR}/"* &>/dev/null 2>&1; then
-            CHECKPOINT_DIR="${target_checkpoint_dir}"
-            export CHECKPOINT_DIR
-        fi
-    fi
-
-    if [[ "${has_checkpoints}" -eq 0 ]]; then
-        return 1  # no previous progress
+    if [[ "${MODE:-}" != "resume" ]]; then
+        # Checkpoints in /tmp are from a run that did not get to the disk, so there
+        # is nothing to resume: later ones move to the disk being installed.
+        rm -rf "${CHECKPOINT_DIR}"
+        _adopt_mounted_progress || return 1
     fi
 
     # List completed checkpoints for display
@@ -63,20 +104,31 @@ _detect_and_handle_resume() {
         fi
     done
 
-    if [[ "${NON_INTERACTIVE:-0}" == "1" ]]; then
-        einfo "Non-interactive mode — resuming from previous progress"
+    local no_means="Choose 'No' to start fresh (all progress will be lost)."
+    [[ "${MODE:-}" == "resume" ]] && no_means="Choose 'No' to stop. Nothing will be changed."
+
+    # Non-interactive: default to resume
+    if [[ "${NON_INTERACTIVE:-0}" == "1" ]] || dialog_yesno "Resume Installation" \
+        "Previous installation progress detected:\n\n${completed_list}\nResume from where it left off?\n\n${no_means}"; then
+        if [[ "${MODE:-}" != "resume" ]]; then
+            # The config of this run knows the partitions only when they were given
+            # by hand; --resume reads them from the disk.
+            if ! same_device "$(_mounted_root_device)" "${ROOT_PARTITION:-}"; then
+                die "To continue it, run ./install.sh --resume - it reads what it needs from the disk. Nothing was changed."
+            fi
+            _KEEP_DISK=1
+        fi
         _validate_and_clean_checkpoints
         return 0
     fi
 
-    if dialog_yesno "Resume Installation" \
-        "Previous installation progress detected:\n\n${completed_list}\nResume from where it left off?\n\nChoose 'No' to start fresh (all progress will be lost)."; then
-        _validate_and_clean_checkpoints
-        return 0
-    else
-        checkpoint_clear
-        return 1
+    # A new installation goes through the wizard, where the disk is chosen and
+    # its erasure confirmed. --resume never formats anything.
+    if [[ "${MODE:-}" == "resume" ]]; then
+        die "Nothing was changed. To install from scratch, run ./install.sh"
     fi
+    checkpoint_clear
+    return 1
 }
 
 # _validate_and_clean_checkpoints — Validate each checkpoint, remove invalid ones
@@ -95,9 +147,24 @@ screen_progress() {
     local total=${#INSTALL_PHASES[@]}
     local i=0
 
-    # Mount filesystems early so checkpoint validation can check target disk contents
-    if checkpoint_reached "disks" && ! mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
-        mount_filesystems 2>/dev/null || true
+    # --resume only ever continues; the wizard turns it into a new installation
+    # when another disk is chosen (resume_abandon).
+    _KEEP_DISK=0
+    if [[ "${MODE:-}" == "resume" ]]; then _KEEP_DISK=1; fi
+
+    if [[ "${_KEEP_DISK}" == "1" && "${DRY_RUN:-0}" != "1" ]]; then
+        # An encrypted root has to be unlocked first. Failing here (a mistyped
+        # passphrase) must STOP: going on, the disks phase would format the
+        # installation that was to be resumed.
+        if [[ "${LUKS_ENABLED:-no}" == "yes" ]] && ! luks_open_for_resume; then
+            die "Could not unlock ${LUKS_PARTITION:-the encrypted partition}. Nothing was changed - run it again."
+        fi
+        # Mount early, so that the checkpoints are validated against the target
+        # and not against an empty directory
+        if [[ -b "${ROOT_PARTITION:-}" ]]; then
+            mount_filesystems || ewarn "Early mount of ${ROOT_PARTITION} failed"
+        fi
+        _require_kept_disk
     fi
 
     # Check for previous progress and handle resume
@@ -109,7 +176,6 @@ screen_progress() {
 
     # Restore terminal echo (was disabled for gum TUI)
     stty echo </dev/tty 2>/dev/null || true
-    _GUM_ECHO_OFF=0
     # Flush accumulated terminal responses from the wizard session
     sleep 0.3
     dd if=/dev/tty of=/dev/null bs=4096 count=100 iflag=nonblock 2>/dev/null || true
@@ -136,6 +202,7 @@ screen_progress() {
             # Re-mount filesystems if disks phase is skipped (needed after reboot/resume)
             if [[ "${phase_name}" == "disks" ]]; then
                 mount_filesystems
+                log_relocate_to_target
                 checkpoint_migrate_to_target
                 _save_config_to_target
             fi
@@ -207,13 +274,9 @@ _execute_phase() {
             preflight_checks
             ;;
         disks)
-            # Resume onto a disk that already holds a Chimera Linux install but lost
-            # its 'disks' checkpoint: repartitioning here would wipe it.
-            # Refuse the destructive plan, mount what is there, carry on.
-            if [[ "${MODE:-}" == "resume" ]] && _resume_target_has_system; then
-                ewarn "Resume: ${ROOT_PARTITION:-${RESUME_FOUND_PARTITION:-?}} already holds an"
-                ewarn "installed Chimera Linux system but the 'disks' checkpoint is missing."
-                ewarn "Refusing to reformat — mounting the existing system instead."
+            # A missing 'disks' checkpoint does NOT mean an empty disk
+            if [[ "${_KEEP_DISK}" == "1" ]]; then
+                ewarn "Resuming: keeping the partitions of ${TARGET_DISK:-?}, only mounting them"
             else
                 disk_execute_plan
             fi
