@@ -136,6 +136,8 @@ assert_eq "…also when the disks checkpoint has gone missing" "mount bootstrap 
     "$(LEFT_CPS="preflight bootstrap" _go install "" "${R}" root yes LEFT="${R}")"
 assert_eq "still mounted, the config does not name it: stop, not FORMAT" "STOP" "$(_go install "" "" root yes LEFT=/dev/x2)"
 assert_contains "…and points to --resume" "install.sh --resume" "$(cat "${T}/err")"
+assert_eq "a finished system mounted there is not progress: no question" "FORMAT mount bootstrap end" \
+    "$(LEFT_CPS="preflight disks finalize" _go install "" "" root yes LEFT=/dev/x2)"
 assert_eq "start fresh: partitions" "FORMAT mount bootstrap end" "$(_go install "" "" root no LEFT=/dev/x2)"
 # Another disk is chosen now. Nobody asks about the old one and nothing on it is
 # touched, so --resume can still find it.

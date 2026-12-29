@@ -43,6 +43,9 @@ assert_eq "whole disk: a new container" "luksFormat|luksOpen|mkfs.ext4 /dev/mapp
 assert_eq "dual-boot on an existing partition: a new container too" "luksFormat|luksOpen|mkfs.ext4 /dev/mapper/cryptroot on /dev/dysk5" "$(_plan dual-boot /dev/dysk5)"
 assert_eq "…also when the config names the mapping from an earlier attempt" "luksFormat|luksOpen|mkfs.ext4 /dev/mapper/cryptroot on /dev/dysk5" \
     "$(_plan dual-boot /dev/mapper/cryptroot /dev/dysk5)"
+assert_eq "…but without the partition it stops while nothing is planned" "stopped" \
+    "$( ( TARGET_DISK=/dev/dysk PARTITION_SCHEME=dual-boot ROOT_PARTITION=/dev/mapper/cryptroot ESP_PARTITION=/dev/dysk1 FILESYSTEM=ext4 LUKS_ENABLED=yes
+          unset LUKS_PARTITION SHRINK_PARTITION; disk_plan_dualboot ) >/dev/null 2>&1 && echo planned || echo stopped )"
 # It used to be opened, so a wrong passphrase saved it by luck. Now it is formatted
 # like anything else — after typing ERASE.
 _dangerous() {
@@ -59,6 +62,7 @@ assert_eq "whole disk, container on it" "ours" "$(_ours /dev/dysk2 auto)"
 assert_eq "whole disk, container on another one" "theirs" "$(_ours /dev/inny2 auto)"
 assert_eq "…whose name begins like ours" "theirs" "$(_ours /dev/dyskb2 auto)"
 assert_eq "dual-boot, the partition being replaced" "ours" "$(_ours /dev/dysk5 dual-boot /dev/dysk5)"
+assert_eq "dual-boot without encryption, over a container left open by an earlier attempt" "ours" "$(ROOT_PARTITION=/dev/dysk5 _ours /dev/dysk5 dual-boot)"
 assert_eq "dual-boot, another system on the same disk" "theirs" "$(_ours /dev/dysk3 dual-boot /dev/dysk5)"
 assert_eq "nothing is open" "theirs" "$(_ours "" auto)"
 
@@ -84,6 +88,14 @@ if [[ -b "${NODE:-}" ]]; then
 else
     echo "  SKIP: no block device under /dev/mapper on this machine"
 fi
+
+echo "=== The exit trap ==="
+_trap() {
+    { sed '$d' "${SCRIPT_DIR}/install.sh" | sed "s|^SCRIPT_DIR=.*|SCRIPT_DIR='${SCRIPT_DIR}'|"; echo 'mountpoint() { return 1; }; luks_close() { echo CLOSED; }; RESUME_FOUND_PARTITION=/dev/mapper/cryptroot'; echo "$1; exit 1"; } > "${T}/trap.sh"
+    bash "${T}/trap.sh" 2>/dev/null </dev/null | grep -c CLOSED || true
+}
+assert_eq "a container this run has opened is closed" "1" "$(_trap '_LUKS_OPENED=1')"
+assert_eq "one that was open before is not" "0" "$(_trap ':')"
 
 echo "=== Only our container is closed ==="
 _closes() {

@@ -89,8 +89,8 @@ cleanup() {
         if [[ "${_TARGET_MOUNTED:-0}" == "1" ]] && mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
             ewarn "Cleaning up filesystems..."
             unmount_filesystems || true
-        elif [[ -n "${RESUME_FOUND_PARTITION:-}" ]] && luks_from_mapping "${RESUME_FOUND_PARTITION}"; then
-            luks_close    # opened by the scan of --resume, never mounted
+        elif [[ "${_LUKS_OPENED:-0}" == "1" ]]; then
+            luks_close    # opened, but never mounted
         fi
         eerror "Installer exited with code ${rc}"
         eerror "Log file: ${LOG_FILE}"
@@ -323,6 +323,8 @@ main() {
             local resume_rc=0
             # First, because an encrypted disk needs its passphrase
             init_dialog
+            # The scan needs tools the live system may lack; preflight comes too late
+            if [[ "${DRY_RUN}" != "1" ]]; then ensure_dependencies || ewarn "Some tools are missing"; fi
             try_resume_from_disk || resume_rc=$?
 
             case ${resume_rc} in

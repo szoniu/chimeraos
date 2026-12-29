@@ -55,7 +55,7 @@ echo "=== What main does with the result of the scan ==="
 # _main <code of the scan> <found partition> [more stubs] — the real main in resume
 # mode. The disk was /dev/sda when the config was written and it is /dev/sdb now.
 _main() {
-    _installer "init_dialog() { :; }
+    _installer "init_dialog() { :; }; ensure_dependencies() { :; }
         try_resume_from_disk() {
             RESUME_PROBLEM='Several found.' RESUME_FOUND_PARTITION=$2 RESUME_FOUND_FSTYPE=ext4
             mkdir -p \"\${CHECKPOINT_DIR}\"; touch \"\${CHECKPOINT_DIR}/disks\"; echo \"DATA IN \${CHECKPOINT_DIR}\"
@@ -121,6 +121,8 @@ _bootstrap() {
         rm -rf "${MOUNTPOINT}"; mkdir -p "${MOUNTPOINT}"/{tmp,home,usr/old}; : > "${T}/umounts"
         export PROC_MOUNTS="${T}/mounts"
         printf '%s\n' "/dev/zz2 ${MOUNTPOINT} btrfs rw 0 0" "/dev/zz2 ${MOUNTPOINT}/home btrfs rw 0 0" > "${PROC_MOUNTS}"
+        # umount takes the line away, unless it is told to fail
+        umount() { echo "umount ${*: -1}" >> "${T}/umounts"; [[ -n "${STUCK:-}" ]] || sed -i "\\| ${*: -1} |d" "${PROC_MOUNTS}"; }
         LOG_FILE="${T}/outer.log" CHECKPOINT_DIR="${T}/cp"; echo "before" > "${LOG_FILE}"
         mkdir -p "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/disks"
         mountpoint() { [[ "${*: -1}" == "${MOUNTPOINT}" ]]; }; get_uuid() { echo "uuid"; }; has_network() { return 0; }
@@ -130,7 +132,10 @@ _bootstrap() {
         bootstrap_install; checkpoint_set bootstrap; einfo "after"
     ) >/dev/null 2>&1 && echo "done" || echo "died"
 }
+assert_eq "something stays mounted: stop before deleting through it" "died yes" "$(STUCK=1 _bootstrap) $([[ -e "${MOUNTPOINT}/usr/old" ]] && echo yes || echo no)"
+rm -rf "${T}"/*-stash.*
 assert_eq "the phase gets to its end" "done" "$(_bootstrap)"
+assert_eq "no copy is left in /tmp" "" "$(find "${T}" -maxdepth 1 -name '*-stash.*')"
 assert_eq "checkpoints and config are on the target" "bootstrap disks yes" \
     "$(command ls "${MOUNTPOINT}${CHECKPOINT_DIR_SUFFIX}" | paste -sd' ' -) $([[ -s "${MOUNTPOINT}${CONFIG_ON_TARGET}" ]] && echo yes || echo no)"
 assert_eq "the log goes on, with what was in it before" "1 1" \
@@ -152,6 +157,11 @@ assert_eq "messages after that do not end the run, although their log is gone" "
 _other_root() { ( mountpoint() { return 0; }; findmnt() { echo "/dev/zz7[/@]"; }; ROOT_PARTITION=/dev/zz2 FILESYSTEM=ext4; mount_filesystems ) 2>&1 || echo "CODE $?"; }
 assert_contains "a root of another disk left at the mount point is not taken for ours" "CODE 1" "$(_other_root)"
 assert_contains "…and it says which" "holds '/dev/zz7'" "$(_other_root)"
+
+echo "=== What is mounted, on a live system without findmnt ==="
+_no_findmnt() { ( command() { [[ "$*" == "-v findmnt" ]] && return 1; builtin command "$@"; }; export PROC_MOUNTS="${T}/mounts"
+    printf '%s\n' "tmpfs / tmpfs rw 0 0" "/dev/zz2 ${MOUNTPOINT} ext4 rw 0 0" > "${PROC_MOUNTS}"; _mounted_root_device ); }
+assert_eq "read from /proc/mounts" "/dev/zz2" "$(_no_findmnt)"
 
 echo "=== Wizard opened by --resume: disk screen (chimeraos#6) ==="
 # _screen <answers...> — one pass; prints the questions, then the result
