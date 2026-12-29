@@ -29,6 +29,18 @@ assert_eq "ping dropped, fetch gets through (all the Base ISO has)" 0 "$(_net 1 
 assert_eq "…with a time limit" yes "$([[ "$(cat "${T}/asked")" == *"-T 5"*https://* ]] && echo yes || echo no)"
 assert_eq "nothing works" 1 "$(_net 1 1 fetch)"
 
+echo "=== Tools for the chosen filesystem, before the disk is erased ==="
+# _missing <filesystem> — what is installed on a live system that has everything else
+_missing() {
+    ( command() { if [[ "$1" == -v && "$2" == mkfs.@(btrfs|xfs) ]]; then return 1; elif [[ "$1" == -v ]]; then return 0; fi; builtin command "$@"; }
+      blkid() { echo "blkid from util-linux"; }; apk() { echo "$*"; }
+      LUKS_ENABLED=no MODE=install FILESYSTEM="$1" ensure_dependencies 2>/dev/null | grep '^add' || true )
+}
+shopt -s extglob
+assert_eq "btrfs" yes "$([[ "$(_missing btrfs)" == *btrfs-progs* ]] && echo yes || echo no)"
+assert_eq "xfs" yes "$([[ "$(_missing xfs)" == *xfsprogs* ]] && echo yes || echo no)"
+assert_eq "ext4: nothing to install" "" "$(_missing ext4)"
+
 echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"

@@ -136,6 +136,8 @@ _tool_to_pkg() {
     case "$1" in
         mkfs.ext4)  echo "e2fsprogs" ;;
         mkfs.vfat)  echo "dosfstools" ;;
+        mkfs.btrfs) echo "btrfs-progs" ;;
+        mkfs.xfs)   echo "xfsprogs" ;;
         sfdisk)     echo "sfdisk" ;;
         partprobe)  echo "parted" ;;
         blkid)      echo "util-linux" ;;
@@ -157,6 +159,9 @@ ensure_dependencies() {
         lsblk
         bc
     )
+
+    # Missing, it would be missed only after the disk has been erased
+    case "${FILESYSTEM:-}" in btrfs|xfs) required_tools+=("mkfs.${FILESYSTEM}") ;; esac
 
     # dialog or whiptail (need at least one)
     local has_dialog=0
