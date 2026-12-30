@@ -19,7 +19,7 @@ assert_eq() {
 }
 M="${MOUNTPOINT}"
 _fresh() {
-    rm -rf "${M}"; mkdir -p "${M}"/{etc/apk,tmp/cp,boot,usr/bin,lib/modules/6.1/kernel}
+    rm -rf "${M}"; mkdir -p "${M}"/{etc/apk,tmp/cp,boot,usr/bin,lib/apk/db,lib/modules/6.1/kernel}
     printf 'base\nkernel\n' > "${M}/etc/apk/world"; echo x > "${M}/lib/modules/6.1/modules.dep"; echo x > "${M}/lib/modules/6.1/modules.dep.bin"
     AUDIT="" AUDIT_ETC="" INSTALLED="base kernel"
 }
@@ -33,7 +33,7 @@ _repair() {
           case "$1 ${2:-}" in
               "audit --system") printf '%b' "${AUDIT}" ;;
               "audit ")         printf '%b' "${AUDIT_ETC}" ;;
-              "info -q")        printf '%s\n' ${INSTALLED} ;;
+              "info -q")        [[ -z "${CUT:-}" || ! -s "${M}/lib/apk/db/installed" ]] || return 99; printf '%s\n' ${INSTALLED} ;;
               "info --who-owns") local rc=0; for f in "${@:3}"; do if [[ "${f}" == */tool.d/* ]]; then rc=1; else echo "${f} is owned by $(basename "${f}" | tr . -)-pkg-1.2_p3-r4"; fi; done; return "${rc}" ;;
               "fix "*|"upgrade "*) echo "apk $* [world: $(paste -sd' ' - < "${M}/etc/apk/world")]" >> "${T}/calls"
                   # "fix" skips what the repository does not have any more
@@ -81,6 +81,8 @@ _fresh; _after bootstrap apk_update; INSTALLED=""
 assert_eq "empty after the cut, and the audit is silent: everything on the list again" "apk add --update-cache [world: base kernel]" "$(_repair)"
 _fresh; _after bootstrap apk_update; INSTALLED="base"
 assert_eq "cut in half: the same" "apk add --update-cache [world: base kernel]" "$(_repair)"
+_fresh; _after bootstrap apk_update; INSTALLED=""; echo 'P:ba' > "${M}/lib/apk/db/installed"
+assert_eq "cut off in the middle: apk refuses every command, so an empty one is better" "apk add --update-cache [world: base kernel] 0" "$(CUT=1 _repair) $(stat -c %s "${M}/lib/apk/db/installed")"
 _fresh; printf '%s\n' 'base>1.2' '!nano' 'cmd:vi' kernel > "${M}/etc/apk/world"; _after bootstrap apk_update
 assert_eq "a version, a ban and a command are no missing packages" "" "$(_repair)"
 _fresh; _after apk_update kernel; INSTALLED=""
@@ -92,6 +94,10 @@ assert_eq "changed after the last checkpoint, or gone: installed again" \
     "apk fix --update-cache --reinstall gone-pkg tool-pkg [world: base kernel]" "$(_repair)"
 _fresh; _after bootstrap apk_update; : > "${M}/usr/bin/tool"; AUDIT='U usr/bin/tool\n'; sleep 1.1; checkpoint_set preflight >/dev/null
 assert_eq "the checks at the start, just done again, do not count as the last step" "apk fix --update-cache --reinstall tool-pkg [world: base kernel]" "$(_repair)"
+_fresh; _after bootstrap apk_update; AUDIT='e usr/bin/tool\n'
+assert_eq "one that cannot be read" "apk fix --update-cache --reinstall tool-pkg [world: base kernel]" "$(_repair)"
+_fresh; _after bootstrap apk_update; printf '%s\n' P:whole F:usr/bin R:x '' P:part F:usr/bin F:usr/share/part R:y F:etc/part F:dev F: '' > "${M}/lib/apk/db/installed"
+assert_eq "a whole directory is gone, and the audit does not mind" "apk fix --update-cache --reinstall part [world: base kernel]" "$(_repair)"
 _fresh; : > "${M}/usr/bin/tool"; sleep 1.1; checkpoint_set apk_update >/dev/null; AUDIT='U usr/bin/tool\n'
 assert_eq "changed by a finished step: left alone" "" "$(_repair)"
 _fresh; _after apk_update; : > "${M}/etc/login.defs"; echo mine > "${M}/etc/hosts"; AUDIT_ETC='U etc/login.defs\nU etc/hosts\n'

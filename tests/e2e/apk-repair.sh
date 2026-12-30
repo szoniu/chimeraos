@@ -101,6 +101,19 @@ check "the audit does not mind, so this can tell" "0" "$(apk --root /target audi
 apk_repair_interrupted >/dev/null 2>&1
 check "every package is back" "${count}" "$(apk --root /target info -q 2>/dev/null | wc -l)"
 check "…and whole" "" "$(damaged)"
+echo "=== The database is cut off, a directory is gone ==="
+sleep 1; checkpoint_set users >/dev/null; sleep 1
+# In the middle of a checksum: between two lines it would only be a shorter list
+head -c "$(LC_ALL=C awk '/^Z:/ && ++n == 200 { print at + 10; exit } { at += length($0) + 1 }' /target/lib/apk/db/installed)" /target/lib/apk/db/installed > /tmp/cut
+cat /tmp/cut > /target/lib/apk/db/installed
+check "apk refuses to do anything" "no" "$(apk --root /target info -q >/dev/null 2>&1 && echo yes || echo no)"
+apk_repair_interrupted >/dev/null 2>&1
+check "every package is back" "${count}" "$(apk --root /target info -q 2>/dev/null | wc -l)"
+dir=$(awk '/^F:/ { f = substr($0, 3) } /^R:/ { n[f]++ } END { for (f in n) if (f ~ /^usr\/(share|libexec|lib)\/.*\//) print f }' /target/lib/apk/db/installed | LC_ALL=C sort | sed -n 1p)
+files=$(ls -A "/target/${dir}" | sort | paste -sd' ' -); mv "/target/${dir}" /tmp/gone
+check "a directory of a package is gone (${dir}), and the audit is silent" "" "$(damaged | grep "${dir}" || true)"
+apk_repair_interrupted >/dev/null 2>&1
+check "…it is back with its files" "${files}" "$(ls -A "/target/${dir}" 2>/dev/null | sort | paste -sd' ' -)"
 echo "=== An image made from an empty list of modules ==="
 for f in /target/lib/modules/*/modules.dep /target/lib/modules/*/modules.dep.bin; do cp "${f}" "${f}.good"; : > "${f}"; done
 chroot_exec "update-initramfs -c -k all" >/dev/null 2>&1

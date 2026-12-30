@@ -44,6 +44,8 @@ _bootstrap_unstash() {
     log_relocate_to_target
     checkpoint_migrate_to_target
     _save_config_to_target
+    # Written anew, on xfs they are in the journal only, and the longest download comes next
+    checkpoint_settle
     if [[ -n "${_BOOTSTRAP_STASH:-}" ]]; then rm -rf "${_BOOTSTRAP_STASH}"; _BOOTSTRAP_STASH=""; fi
 }
 
@@ -197,12 +199,23 @@ restore_apk_world() {
 
 # _damaged_files <checkpoint> — Files of packages that are not what they have to be
 # U: not what the package has brought. One changed before the checkpoint is a setting of a
-# finished step. X: gone; in /etc somebody may have removed it on purpose.
+# finished step. X: gone; in /etc somebody may have removed it on purpose. e: it cannot
+# be read.
 _damaged_files() {
     local all
     all=$(_target_apk audit --system 2>/dev/null) || true
     sed -n 's/^U //p' <<< "${all}" | _newer_than "$1"
-    sed -n 's/^X //p' <<< "${all}" | grep -v '^etc/' || true
+    sed -n 's/^[Xe] //p' <<< "${all}" | grep -v '^etc/' || true
+}
+
+# _without_a_directory — Packages with a whole directory gone. The audit does not say so.
+_without_a_directory() {
+    local pkg dir
+    awk '/^P:/ { p = substr($0, 3) } /^F:./ { print p, substr($0, 3) }' "${MOUNTPOINT}/lib/apk/db/installed" 2>/dev/null | \
+        while read -r pkg dir; do
+            case "${dir}" in etc|etc/*|dev|dev/*|proc|proc/*|run|run/*|sys|sys/*|tmp|tmp/*) continue ;; esac
+            if [[ ! -d "${MOUNTPOINT}/${dir}" ]]; then echo "${pkg}"; fi
+        done | sort -u
 }
 
 # _owners — The packages of the files on stdin, on one line
@@ -246,6 +259,9 @@ apk_repair_interrupted() {
         [[ -n "${file}" ]] || continue
         rm -f "${MOUNTPOINT}/${file}"; empty+="${file}"$'\n'
     done <<< "$(cd "${MOUNTPOINT}" && find etc -xdev -type f -size 0 ! -path 'etc/apk/*' 2>/dev/null | _newer_than "${last}")"
+    # Cut off in the middle the database is worse than empty: apk refuses every command.
+    local database="${MOUNTPOINT}/lib/apk/db/installed"
+    if [[ -s "${database}" ]] && ! _target_apk info -q >/dev/null 2>&1; then : > "${database}"; fi
     # The database can be the empty file: then nothing is installed, and an audit of
     # nothing finds no damage. "add" without a name brings back what is on the list.
     local lost=""
@@ -256,6 +272,7 @@ apk_repair_interrupted() {
         lost=yes
     fi
     owners=$({ _damaged_files "${last}"; printf '%s\n' "${empty}"; } | _owners)
+    owners=$({ tr ' ' '\n' <<< "${owners}"; _without_a_directory; } | sed '/^$/d' | sort -u | paste -sd' ' -)
 
     if [[ -n "${owners}" ]]; then
         local -a list

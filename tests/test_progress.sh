@@ -83,6 +83,7 @@ _go() {
             if [[ -n "${LEFT}" ]]; then d="${MOUNTPOINT}"; fi
             for c in ${HAS:-}; do touch "${d}${CHECKPOINT_DIR_SUFFIX}/${c}"; done; [[ -z "${OS:-}" ]] || { mkdir -p "${d}/${OS%/*}"; ln -s /gone "${d}/${OS}"; }; "${@:3}" "${d}"; }
         dialog_inputbox() { echo "${TYPED:-}"; }
+        journal_knows_more() { [[ -n "${DIRTY:-}" ]]; }; fstype_on() { echo "${2:-}"; }
         preflight_checks() { :; }
         bootstrap_install() { _t bootstrap; }; chroot_setup() { :; }; copy_installer_to_chroot() { :; }
         for v in apk_update kernel_install generate_fstab generate_crypttab system_set_locale system_set_timezone \
@@ -172,6 +173,8 @@ assert_contains "…with a reason" "format the partition" "$(cat "${T}/err")"
 assert_eq "…an interrupted one: the same, --resume is for that" "STOP" "$(HAS="disks users" _used manual)"
 assert_eq "…it cannot be read: that is not \"empty\", and mounting it would write to it" "STOP" "$(UNMOUNTABLE=1 _used manual)"
 assert_contains "…with a reason" "cannot be looked into" "$(cat "${T}/err")"
+assert_eq "…nothing is seen, but it was not shut down properly: stop before mounting it writes to it" "STOP" "$(DIRTY=1 HAS="" _used manual)"
+assert_contains "…with a reason" "was not shut down properly" "$(cat "${T}/err")"
 assert_eq "…a clean one: goes on" "FORMAT mount bootstrap end" "$(HAS="" _used manual)"
 assert_eq "…any other installed system: the same" "STOP" "$(OS=etc/os-release _used manual)"
 assert_eq "…somebody's files: the same" "STOP" "$(OS=home/photos/1.jpg _used manual)"
