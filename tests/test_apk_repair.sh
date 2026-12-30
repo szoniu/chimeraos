@@ -66,6 +66,16 @@ assert_eq "an empty list never replaces the copy" "base" "$(cat "${M}${WORLD_ON_
 _fresh; checkpoint_set finalize >/dev/null; remove_config_copies "${M}"
 assert_eq "the finished system does not keep it" "" "$(find "${M}/tmp" -name '*world*')"
 
+echo "=== The database of packages ==="
+_fresh; _after bootstrap apk_update; INSTALLED=""
+assert_eq "empty after the cut, and the audit is silent: everything on the list again" "apk add --update-cache [world: base kernel]" "$(_repair)"
+_fresh; _after bootstrap apk_update; INSTALLED="base"
+assert_eq "cut in half: the same" "apk add --update-cache [world: base kernel]" "$(_repair)"
+_fresh; printf '%s\n' 'base>1.2' '!nano' 'cmd:vi' kernel > "${M}/etc/apk/world"; _after bootstrap apk_update
+assert_eq "a version, a ban and a command are no missing packages" "" "$(_repair)"
+_fresh; _after apk_update kernel; INSTALLED=""
+assert_eq "after the kernel phase the image is made again, too" "apk add --update-cache [world: base kernel]|depmod 6.1|image" "$(_repair)"
+
 echo "=== Damaged packages ==="
 _fresh; _after bootstrap apk_update; : > "${M}/usr/bin/tool"; : > "${M}/usr/bin/other"; AUDIT='U usr/bin/tool\nX usr/bin/gone\nX etc/removed\nA usr/bin/mine\n'
 assert_eq "changed after the last checkpoint, or gone: installed again" \
@@ -89,12 +99,16 @@ assert_eq "the kernel phase does not trust the list either" "1" "$(sed -n '/^ker
 echo "=== The image ==="
 # _image <what is in it> <built into the kernel> [driver...] — can the system start from it?
 _image() { ( _fresh; [[ "$1" == none ]] || touch "${M}/boot/initrd.img-6.1"; echo "$2" > "${M}/lib/modules/6.1/modules.builtin"; LIST="$1"
-             chroot_exec() { printf '%b' "${LIST}"; }; FILESYSTEM=xfs; if check_initramfs "${@:3}" >/dev/null 2>&1; then echo starts; else echo no; fi ); }
+             printf '%s\n' 'kernel/fs/xfs/xfs.ko.zst:' 'kernel/fs/btrfs/btrfs.ko.zst: kernel/crypto/xor.ko.zst kernel/lib/raid6/raid6_pq.ko.zst' 'kernel/fs/btrfs/not-btrfs.ko: kernel/x/nothing.ko' > "${M}/lib/modules/6.1/modules.dep"
+             chroot_exec() { printf '%b' "${LIST}"; }; FILESYSTEM="${FS:-xfs}"; if check_initramfs "${@:3}" >/dev/null 2>&1; then echo starts; else echo no; fi ); }
 assert_eq "with the driver of the root filesystem" "starts" "$(_image 'lib/modules/6.1/kernel/fs/xfs/xfs.ko.zst\n' '')"
 assert_eq "without any module: said, although the tool that made it did not mind" "no" "$(_image 'usr/bin/sh\n' '')"
 assert_eq "the driver is in the kernel itself" "starts" "$(_image 'usr/bin/sh\n' 'kernel/fs/xfs/xfs.ko')"
 assert_eq "encrypted, and nothing to open it with" "no" "$(_image 'kernel/fs/xfs/xfs.ko\n' '' dm-crypt)"
 assert_eq "encrypted, complete" "starts" "$(_image 'kernel/fs/xfs/xfs.ko\nkernel/drivers/md/dm-crypt.ko\n' '' dm-crypt)"
+assert_eq "btrfs without the modules it needs: found in the image, but it cannot be loaded" "no" "$(FS=btrfs _image 'kernel/fs/btrfs/btrfs.ko.zst\n' '')"
+assert_eq "…with them, unpacked in the image" "starts" "$(FS=btrfs _image 'kernel/fs/btrfs/btrfs.ko\nkernel/crypto/xor.ko\nkernel/lib/raid6/raid6_pq.ko\n' '')"
+assert_eq "…or one of them in the kernel" "starts" "$(FS=btrfs _image 'kernel/fs/btrfs/btrfs.ko\nkernel/lib/raid6/raid6_pq.ko\n' 'kernel/crypto/xor.ko')"
 assert_eq "there is no image" "no" "$(_image none '')"
 assert_eq "it cannot be looked into: no false alarm" "starts" "$(_image '' '')"
 

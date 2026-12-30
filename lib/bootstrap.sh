@@ -203,6 +203,15 @@ apk_repair_interrupted() {
 
     einfo "Checking the packages after the last finished step..."
     restore_apk_world
+    # The database can be the empty file: then nothing is installed, and an audit of
+    # nothing finds no damage. "add" without a name brings back what is on the list.
+    local lost=""
+    if [[ -n "$(_missing_from_database)" ]]; then
+        ewarn "The database of installed packages was damaged by the interruption, installing them again"
+        try "Installing the packages again" _target_apk add --update-cache
+        _restore_empty_configs
+        lost=yes
+    fi
     # U: not what the package has brought. One changed before the last checkpoint is a
     # setting of a finished step.
     files=$(_target_apk audit --system 2>/dev/null | sed -n 's/^U //p' | _newer_than "${last}")
@@ -227,13 +236,25 @@ apk_repair_interrupted() {
         _restore_empty_configs
     fi
     # Before that phase is done it makes the image itself
-    if checkpoint_reached "kernel" && [[ -n "${owners}" || -n "$(_damaged_module_lists)" ]]; then
+    if checkpoint_reached "kernel" && [[ -n "${owners}${lost}" || -n "$(_damaged_module_lists)" ]]; then
         try "Generating initramfs" make_initramfs
         # Not before that phase: crypttab may not have been there yet
         local -a drivers=()
         if [[ "${LUKS_ENABLED:-no}" == "yes" ]] && checkpoint_reached "bootloader"; then drivers=("dm-crypt"); fi
         try "Checking the initramfs" check_initramfs "${drivers[@]}"
     fi
+}
+
+# _missing_from_database — Packages on the list that apk does not know to be installed
+_missing_from_database() {
+    local installed name
+    installed=$'\n'$(_target_apk info -q 2>/dev/null)$'\n' || installed=$'\n'
+    while IFS= read -r name; do
+        name="${name%%[<>=~@]*}"
+        # "!name" must not be there, "cmd:name" is no name of a package
+        [[ -n "${name}" && "${name}" != "!"* && "${name}" != *:* ]] || continue
+        if [[ "${installed}" != *$'\n'"${name}"$'\n'* ]]; then echo "${name}"; fi
+    done < "${MOUNTPOINT}/etc/apk/world"
 }
 
 # _damaged_module_lists — Kernels whose list of modules is empty or missing

@@ -17,7 +17,7 @@ fi
 
 export _CHIMERA_INSTALLER=1 LIB_DIR=/repo/lib DATA_DIR=/repo/data TUI_DIR=/repo/tui SCRIPT_DIR=/repo
 export MOUNTPOINT=/target DRY_RUN=0 NON_INTERACTIVE=1 LOG_FILE=/tmp/log SKIPPED_LOG=/tmp/skipped
-export CHECKPOINT_DIR=/target/tmp/checkpoints KERNEL_TYPE=stable FILESYSTEM=ext4 LUKS_ENABLED=no
+export CHECKPOINT_DIR=/target/tmp/checkpoints KERNEL_TYPE=stable FILESYSTEM=btrfs LUKS_ENABLED=no
 : > "${LOG_FILE}"; mkdir -p "${CHECKPOINT_DIR}"
 for m in constants logging utils resume dialog config hardware disk swap bootstrap system chroot hooks; do source "${LIB_DIR}/${m}.sh"; done
 trap 'echo "=== stopped at line ${LINENO}"' ERR
@@ -33,7 +33,7 @@ damage() {
     find /target/etc /target/usr -xdev -type f 2>/dev/null | sed 's|^/target/||' | _newer_than "${since}" | grep -v 'apk/db/' | sort > /tmp/written
     awk 'NR % 2' /tmp/written > /tmp/victims
     ( cd /target
-      for f in "$@"; do ls ${f} 2>/dev/null; done >> /tmp/victims
+      for f in "$@"; do ls ${f} 2>/dev/null || true; done >> /tmp/victims
       while read -r f; do : > "${f}"; done < /tmp/victims )
     echo "  emptied $(wc -l < /tmp/victims) of $(wc -l < /tmp/written) files, in /etc: $(grep '^etc/' /tmp/victims | head -4 | paste -sd' ' -)"
 }
@@ -77,5 +77,21 @@ check "no empty configuration of a package" "" "$(empty_conf)"
 check "the list of modules is there, and an image made from it" "yes ${all}" "$([[ -z "$(_damaged_module_lists)" ]] && echo yes) $(modules)"
 check "the list of packages was empty: nothing was removed" "${count}" "$(apk --root /target info -q 2>/dev/null | wc -l)"
 check "nothing to do: nothing is done" "" "$(apk_repair_interrupted 2>&1 | grep -i 'reinstall\|damaged' || true)"
+echo "=== The database of packages is empty ==="
+sleep 1; checkpoint_set users >/dev/null; sleep 1
+for f in /target/lib/apk/db/installed /target/usr/lib/apk/db/installed; do if [[ -s "${f}" ]]; then : > "${f}"; fi; done
+: > /target/usr/bin/doas
+check "the audit does not mind, so this can tell" "0" "$(apk --root /target audit --system 2>/dev/null | wc -l | tr -d ' ')"
+apk_repair_interrupted >/dev/null 2>&1
+check "every package is back" "${count}" "$(apk --root /target info -q 2>/dev/null | wc -l)"
+check "…and whole" "" "$(damaged)"
+echo "=== An image made from an empty list of modules ==="
+for f in /target/lib/modules/*/modules.dep /target/lib/modules/*/modules.dep.bin; do cp "${f}" "${f}.good"; : > "${f}"; done
+chroot_exec "update-initramfs -c -k all" >/dev/null 2>&1
+check "the tool ends with success" "0" "$?"
+for f in /target/lib/modules/*/modules.dep /target/lib/modules/*/modules.dep.bin; do mv "${f}.good" "${f}"; done
+check "…and the check does not let it pass" "no" "$(check_initramfs >/dev/null 2>&1 && echo yes || echo no)"
+make_initramfs >/dev/null 2>&1
+check "a good one does" "yes" "$(check_initramfs >/dev/null 2>&1 && echo yes || echo no)"
 check "nothing skipped" "no" "$([[ -s /tmp/skipped ]] && echo yes || echo no)"
 DONE=1; if [[ ${BAD} -eq 0 ]]; then echo "ALL PASSED"; else tail -15 "${LOG_FILE}"; echo "FAILED"; exit 1; fi
