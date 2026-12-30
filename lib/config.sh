@@ -64,7 +64,7 @@ _config_plain_lines() {
         elif [[ "${line}" =~ ${assignment} ]]; then
             printf '%s=%s\n' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
         else
-            eerror "Line ${line_num} of ${file}: the value of ${name} is not plain text. Write it in single quotes, without \$( ) and variables"
+            eerror "Line ${line_num} of ${file}: the value of ${name} is not plain text. Write it on one line, in single quotes, without \$( ) and variables"
             bad=1
         fi
     done < "${file}"

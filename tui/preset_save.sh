@@ -18,15 +18,21 @@ No = continue without saving, ESC = go back." || yn_rc=$?
     esac
 
     local file
-    file=$(dialog_inputbox "Preset Path" \
-        "Enter the path to save the preset:" \
-        "${SCRIPT_DIR}/presets/custom-$(date +%Y%m%d).conf") || return "${TUI_BACK}"
+    file="${SCRIPT_DIR}/presets/custom-$(date +%Y%m%d).conf"
+    while true; do
+        file=$(dialog_inputbox "Preset Path" \
+            "Enter the path to save the preset:" \
+            "${file}") || return "${TUI_BACK}"
 
-    if [[ -z "${file}" ]]; then
-        return "${TUI_NEXT}"
-    fi
+        if [[ -z "${file}" ]]; then
+            return "${TUI_NEXT}"
+        fi
 
-    preset_export "${file}"
+        if preset_export "${file}"; then break; fi
+        dialog_msgbox "Preset Not Saved" \
+            "The preset could not be saved to:\n${file}\n\n\
+Give the path of a file, in a directory that can be written to." || return "${TUI_BACK}"
+    done
     dialog_msgbox "Preset Saved" "Preset exported to:\n${file}"
 
     return "${TUI_NEXT}"

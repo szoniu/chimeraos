@@ -58,6 +58,9 @@ for _line in "HOSTNAME=\"\$(touch ${RAN})\"" "HOSTNAME=\`touch ${RAN}\`" "HOSTNA
 done
 assert_eq "an unknown name is skipped, not run" "0 quiet before pl" "$(_loads "NOBODY=\$(touch ${RAN})")"
 
+printf '%s\n' "HOSTNAME='two" "lines'" > "${F}"
+assert_eq "a value over two lines: told to put it on one" "1" "$( ( config_load "${F}" 2>&1 || true ) | grep -c 'Line 1 .*HOSTNAME.* on one line' || true)"
+
 echo "=== Text that would become a command later on ==="
 for _line in "SWAP_SIZE_MIB='a[\$(touch ${RAN})]'" "SWAP_SIZE_MIB='08'" "KEYMAP='\$(touch ${RAN})'" "TIMEZONE='\`touch ${RAN}\`'" \
              "USERNAME='x;touch ${RAN}'" "USERNAME='x -o'" "USERNAME='-d'" "ROOT_PARTITION='/dev/sda1 -o bind /etc'" "ESP_PARTITION='-t'" "USER_GROUPS='wheel;touch ${RAN}'" "EXTRA_PACKAGES='vim & touch ${RAN}'" \
@@ -185,6 +188,28 @@ chroot_exec() { if [[ "$*" == *POST-INSTALL-NOTES* ]]; then /bin/sh -c "${*//\/r
   UMPC_FBCON_ROTATE=1 UMPC_VIDEO_CONNECTOR=eDP-1; _umpc_append_summary; _umpc_write_gpd_fan_note ) >/dev/null 2>&1
 assert_eq "nothing is run" "quiet" "$([[ -e "${RAN}" ]] && echo RAN || echo quiet)"
 assert_eq "…and the notes say what the name was" "2" "$(grep -cF "\$(touch ${RAN})" "${T}/root/POST-INSTALL-NOTES.txt" || true)"
+
+echo "=== A preset that could not be written is not reported as saved ==="
+source "${TUI_DIR}/preset_save.sh"
+mkdir -p "${T}/a directory"
+# _save <paths, as they are typed> — the answer of the screen and the titles of its windows
+_save() {
+    (
+        printf '%s\n' "$@" > "${T}/typed"; : > "${T}/windows"
+        dialog_yesno() { return 0; }; dialog_msgbox() { echo "$1" >> "${T}/windows"; }
+        dialog_inputbox() {      # nothing left to type: Esc
+            local typed; typed=$(head -1 "${T}/typed")
+            tail -n +2 "${T}/typed" > "${T}/rest"; mv -f "${T}/rest" "${T}/typed"
+            if [[ -z "${typed}" ]]; then return 1; fi
+            echo "${typed}"
+        }
+        rc=0; screen_preset_save >/dev/null 2>&1 || rc=$?
+        echo "${rc} $(tr '\n' '|' < "${T}/windows")"
+    )
+}
+assert_eq "a directory: said so, and asked for the path again" "${TUI_NEXT} Preset Not Saved|Preset Saved|" "$(_save "${T}/a directory" "${T}/my \"preset\" it's żółć.conf")"
+assert_eq "…and the second path is where it is" "yes" "$([[ -s "${T}/my \"preset\" it's żółć.conf" ]] && echo yes || echo no)"
+assert_eq "a path under a file, then Esc" "${TUI_BACK} Preset Not Saved|" "$(_save "${F}/x.conf")"
 
 echo ""
 echo "Passed: ${PASS}"
