@@ -241,6 +241,8 @@ Obsługa locale i pakietów językowych:
 - **LUKS:** plan zawsze zakłada nowy kontener, a partycja LUKS albo LVM w dual-boocie wymaga `ERASE`. Otwarte `/dev/mapper/cryptroot` jest nasze tylko wtedy, gdy leży na zastępowanej partycji (`_mapping_is_ours`); zajęta nazwa zatrzymuje instalację przed pierwszym zapisem. Zamknięte kontenery `--resume` przeszukuje po podaniu hasła.
 - **`bootstrap_install` opróżnia dysk docelowy**, a są tam już punkty kontrolne, konfiguracja i log. Idą na bok i wracają zaraz po sprzątaniu, przed bootstrapem (`chimera-bootstrap -f`; starszy bez `-f` dostaje pusty katalog, a dane wracają po nim albo w pułapce wyjścia), bo ta faza najbardziej zależy od sieci. Bez katalogu logu następny komunikat kończył instalację. Punkty faz od `bootstrap` w górę są kasowane (`checkpoint_drop_from`), a przed `rm -rf` nic nie może być zamontowane pod spodem.
 - **„Nic nie znaleziono” wolno powiedzieć tylko wtedy, gdy naprawdę zajrzano wszędzie:** brak roota, `lsblk` albo `blkid`, partycja nie do zamontowania i zamknięty kontener mają własny komunikat (`RESUME_PROBLEM`, kod 3), bo tamten odsyła do nowej instalacji.
+- **Na cudzą partycję zagląda się przez `mount_untouched` … `release_untouched`, nigdy przez `mount -o ro`** (void#56): montowanie do odczytu odtwarza dziennik ext4, xfs i btrfs, czyli zapisuje, a pod zahibernowanym systemem niszczy to jego pliki. Partycja jest tylko do odczytu aż do odmontowania, po Ctrl+C zwalnia ją `cleanup` (`UNTOUCHED_LIST`). Z dziennikiem montowana jest tylko nasza niedokończona instalacja (`_is_resumable`); punkty kontrolne stawia na miejsce `checkpoint_settle`, bo xfs trzyma je do pół minuty w dzienniku.
+- **Brak systemu na partycji znaczy, że naprawdę go nie ma.** Szuka się w każdym subwoluminie btrfs (`_os_releases`), nie według listy nazw. Czego nie da się przeczytać, jest w `UNREADABLE_PARTITIONS` i wymaga `ERASE`, jak LUKS.
 - **O zajętą nazwę kontenera pytaj przez `MAPPER_DIR`**, a test, który ładuje `lib/disk.sh`, ustawia własny katalog: komputer, na którym biegną testy, może mieć prawdziwy `/dev/mapper/cryptroot`.
 - **Testy zaślepiają polecenia** (`lsblk`, `mount`, `findmnt`, `blkid`), nie funkcje instalatora, i w kodzie nie ma gałęzi „tylko dla testów”: osobna droga ukrywała błędy samego montowania.
 
@@ -257,6 +259,8 @@ bash tests/test_shrink.sh          # Partition shrink wizard
 bash tests/test_dualboot_partition.sh # Dual-boot: formatowana tylko partycja utworzona przez sfdisk
 bash tests/test_preset_wizard.sh   # Kreator po presecie: przeskok, droga wstecz, pakiety, btrfs, czekanie po sfdisk
 bash tests/test_resume.sh          # Wznowienie: skan, LUKS, cudze i ukończone systemy, nazwy partycji po zmianie dysków
+bash tests/test_untouched.sh       # Zaglądanie na cudze partycje niczego nie zapisuje
+bash tests/e2e/look.sh             # TYLKO w maszynie testowej, jako root: sumy ext4, xfs, btrfs, f2fs i ntfs po zaglądaniu
 bash tests/test_progress.sh        # Kiedy dysk wolno partycjonować, a kiedy nigdy
 bash tests/test_resume_flow.sh     # --resume od wiersza poleceń po kreator, dane wznowienia na dysku
 bash tests/test_luks_container.sh  # Czyj jest kontener: stary nagłówek, zajęta nazwa cryptroot
