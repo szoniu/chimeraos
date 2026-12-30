@@ -24,7 +24,12 @@ preset_export() {
     local file="$1"
     local dir
     dir="$(dirname "${file}")"
-    mkdir -p "${dir}"
+    mkdir -p "${dir}" || return 1
+
+    # It carries password hashes: a new file (mktemp makes it 0600) in place of the old
+    # one, which may belong to somebody else and stay readable for them.
+    local new
+    new=$(mktemp "${file}.XXXXXX") || return 1
 
     {
         echo "#!/usr/bin/env bash"
@@ -58,7 +63,7 @@ preset_export() {
                 echo "${var}=${!var@Q}"
             fi
         done
-    } > "${file}"
+    } > "${new}" && mv -f "${new}" "${file}" || { rm -f "${new}"; return 1; }
 
     einfo "Preset exported to ${file}"
 }

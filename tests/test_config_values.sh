@@ -143,6 +143,14 @@ assert_eq "one that config_save has written is fine" "yes" "$(config_is_safe "${
 echo "USERNAME='x;y'" >> "${F}"
 assert_eq "a value that does not fit" "text, not safe" "$(_is_plain_config "${F}" && echo text), $(config_is_safe "${F}" 2>/dev/null && echo safe || echo "not safe")"
 
+echo "=== An exported preset is a file of its own ==="
+echo old > "${T}/exported.conf"; chmod 644 "${T}/exported.conf"; exec 3< "${T}/exported.conf"
+( ROOT_PASSWORD_HASH='$6$a$b' KEYMAP=pl; preset_export "${T}/exported.conf" ) >/dev/null 2>&1 || true
+assert_eq "whoever had the old file open does not get the hashes" "old" "$(cat <&3)"; exec 3<&-
+assert_eq "…the new one is for its owner only" "-rw-------" "$(command ls -l "${T}/exported.conf" | cut -c1-10)"
+assert_eq "…and loads" "pl" "$( ( unset KEYMAP; config_load "${T}/exported.conf" >/dev/null 2>&1; echo "${KEYMAP:-}" ) )"
+assert_eq "…with nothing left beside it" "1" "$(find "${T}" -maxdepth 1 -name 'exported.conf*' | wc -l | tr -d ' ')"
+
 echo ""
 echo "Passed: ${PASS}"
 echo "Failed: ${FAIL}"
