@@ -305,6 +305,9 @@ assert_eq "fstab bez subwolumenów: root bez subvol=" \
 assert_eq "fstab z układem: każdy subwolumin" \
     "/ subvol=@,compress=zstd,noatime,defaults|/home subvol=@home,compress=zstd,noatime,defaults" \
     "$(_fstab)"
+assert_eq "fstab: spacja w nazwie subwoluminu nie rozcina wiersza" \
+    "/ subvol=@,compress=zstd,noatime,defaults|/srv subvol=my\\040data,compress=zstd,noatime,defaults" \
+    "$(BTRFS_SUBVOLUMES="@:/:my data:/srv"; _fstab)"
 
 # Kreator zapisuje konfigurację PRZED partycjonowaniem. Chroot musi dostać stan
 # po montowaniu, inaczej config_load cofnie rozpoznane @ do pustego układu.
@@ -450,6 +453,21 @@ PICK
 else
     echo "  SKIP: gum wymaga Linux x86_64 i polecenia script"
 fi
+
+echo "=== Esc to nie odpowiedź ==="
+# _esc <ekran> <tytuł pytania> — Esc (albo NO=1: nie) na to pytanie, tak na każde inne; kod w SCREEN_RC
+_esc() {
+    source "${SCRIPT_DIR}/tui/$1.sh"
+    local title="$2"
+    dialog_radiolist() { echo ext4; }; dialog_inputbox() { echo "$3"; }; dialog_msgbox() { :; }; einfo() { :; }
+    dialog_yesno() { [[ "$1" == "${title}" ]] || return 0; [[ -n "${NO:-}" ]] && return 1; return 128; }
+    PARTITION_SCHEME=auto FILESYSTEM=ext4 SCREEN_RC=0; "screen_$1" >/dev/null 2>&1 || SCREEN_RC=$?
+}
+assert_eq "Esc przy szyfrowaniu wraca, a nie wyłącza go" "1 stare" "$(LUKS_ENABLED=stare; _esc filesystem_select "LUKS Encryption"; echo "${SCREEN_RC} ${LUKS_ENABLED}")"
+assert_eq "…odpowiedź nie nadal wyłącza" "0 no" "$(NO=1 _esc filesystem_select "LUKS Encryption"; echo "${SCREEN_RC} ${LUKS_ENABLED}")"
+assert_eq "…a tak włącza" "0 yes" "$(_esc filesystem_select "żadne"; echo "${SCREEN_RC} ${LUKS_ENABLED}")"
+assert_eq "odpowiedź to kod wyjścia: okno rysuje na stdout, więc \$(dialog_yesno ... && echo yes) nigdy nie dało yes (void#37)" "" \
+    "$(grep -rn '$(dialog_yesno' "${SCRIPT_DIR}/tui" | grep -v ':[0-9]*: *#' || true)"
 
 echo ""
 echo "=== Results ==="

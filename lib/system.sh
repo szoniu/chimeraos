@@ -167,7 +167,7 @@ _generate_fstab_manual() {
                             local subvol="${parts[$idx]}"
                             local mpoint="${parts[$((idx + 1))]}"
                             [[ "${subvol}" == "@" ]] && continue
-                            echo "UUID=${root_uuid}   ${mpoint}          btrfs   subvol=${subvol},compress=zstd,noatime,defaults  0 2"
+                            echo "UUID=${root_uuid}   ${mpoint}          btrfs   subvol=${subvol// /\\040},compress=zstd,noatime,defaults  0 2"
                         done
                     fi
                     ;;
@@ -231,20 +231,26 @@ make_initramfs() {
 # image can have btrfs.ko, and nothing that btrfs.ko cannot be loaded without.
 check_initramfs() {
     [[ "${DRY_RUN:-0}" != "1" ]] || return 0
-    local image list need name needs missing=""
+    local image list need name needs missing="" dir deps builtin
     local -a drivers=("${FILESYSTEM:-ext4}" "$@")
     for image in "${MOUNTPOINT}"/boot/initrd.img-*; do
         [[ -f "${image}" ]] || { eerror "There is no initramfs in /boot"; return 1; }
         list=$(chroot_exec "lsinitramfs /boot/${image##*/}" 2>/dev/null) || list=""
-        if [[ -z "${list}" ]]; then ewarn "${image##*/} cannot be looked into, so it is not checked"; continue; fi
+        # Cut off while it was written it is empty, or ends in the middle
+        if [[ -z "${list}" ]]; then eerror "${image##*/} is empty or damaged. The system would not start"; return 1; fi
         # The kernel starts a script in there, and a script needs a shell
         if ! grep -E '(^|/)bin/(sh|busybox)$' <<< "${list}" >/dev/null; then eerror "${image##*/} has no shell. The system would not start"; return 1; fi
+        # The kernel this image is for; another one has other modules
+        deps="" builtin=""
+        dir="${MOUNTPOINT}/lib/modules/${image##*/initrd.img-}"
+        if [[ -s "${dir}/modules.dep" ]]; then deps=$(cat "${dir}/modules.dep"); fi
+        if [[ -s "${dir}/modules.builtin" ]]; then builtin=$(cat "${dir}/modules.builtin"); fi
         for need in "${drivers[@]}"; do
-            needs=$(cat "${MOUNTPOINT}"/lib/modules/*/modules.dep 2>/dev/null | sed -n "/^[^:]*\\/${need}[.]ko[^:\\/]*:/{s/://;p;}" | \
+            needs=$(sed -n "/^[^:]*\\/${need}[.]ko[^:\\/]*:/{s/://;p;}" <<< "${deps}" | \
                 tr ' ' '\n' | sed '/^$/d; s|.*/||; s|[.]ko.*||' | sort -u)
             for name in ${needs:-${need}}; do
                 # In the image, or in the kernel itself
-                if grep -E "/${name}[.]ko" <<< "${list}" >/dev/null || cat "${MOUNTPOINT}"/lib/modules/*/modules.builtin 2>/dev/null | grep -E "/${name}[.]ko" >/dev/null; then continue; fi
+                if grep -E "/${name}[.]ko" <<< "${list}"$'\n'"${builtin}" >/dev/null; then continue; fi
                 missing+=" ${name}"
             done
         done
@@ -310,10 +316,15 @@ install_networking() {
 # changes accounts in there, so a lock is a leftover, too, and with the number of a living
 # process in it useradd would refuse to work.
 _drop_account_leftovers() {
+    # Ours, from a run that ended between writing the hash and handing it over
+    rm -f "${MOUNTPOINT:?}"/tmp/.pw_hash_*
     local file left
     for file in passwd shadow group gshadow subuid subgid; do
         for left in "${MOUNTPOINT}/etc/${file}".cio?????? "${MOUNTPOINT}/etc/${file}+" "${MOUNTPOINT}/etc/${file}".[0-9]* "${MOUNTPOINT}/etc/${file}.lock"; do
-            if [[ -e "${left}" || -L "${left}" ]]; then try "Removing ${left}" rm -f "${left}"; fi
+            # A lock has the number of a process: passwd.4711. passwd.20261230 or shadow.1.bak
+            # is a copy somebody has made.
+            if [[ "${left##*/}" =~ \.[0-9] && ! "${left##*/}" =~ \.[0-9]{1,7}$ ]]; then continue; fi
+            if [[ -f "${left}" || -L "${left}" ]]; then try "Removing ${left}" rm -f "${left}"; fi
         done
     done
 }
@@ -325,7 +336,7 @@ system_create_users() {
     # Set root password (chpasswd -e avoids exposing hash in process list)
     if [[ -n "${ROOT_PASSWORD_HASH:-}" ]]; then
         # Write hash to temp file to avoid shell expansion of $ in hash
-        echo "root:${ROOT_PASSWORD_HASH}" > "${MOUNTPOINT}/tmp/.pw_hash_$$"
+        ( umask 077; echo "root:${ROOT_PASSWORD_HASH}" > "${MOUNTPOINT}/tmp/.pw_hash_$$" )
         try "Setting root password" \
             chroot_exec "chpasswd -e < /tmp/.pw_hash_$$ && rm -f /tmp/.pw_hash_$$"
         rm -f "${MOUNTPOINT}/tmp/.pw_hash_$$" 2>/dev/null
@@ -370,7 +381,7 @@ system_create_users() {
 
         if [[ -n "${USER_PASSWORD_HASH:-}" ]]; then
             # Write hash to temp file to avoid shell expansion of $ in hash
-            echo "${USERNAME}:${USER_PASSWORD_HASH}" > "${MOUNTPOINT}/tmp/.pw_hash_$$"
+            ( umask 077; echo "${USERNAME}:${USER_PASSWORD_HASH}" > "${MOUNTPOINT}/tmp/.pw_hash_$$" )
             try "Setting user password" \
                 chroot_exec "chpasswd -e < /tmp/.pw_hash_$$ && rm -f /tmp/.pw_hash_$$"
             rm -f "${MOUNTPOINT}/tmp/.pw_hash_$$" 2>/dev/null

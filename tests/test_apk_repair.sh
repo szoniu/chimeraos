@@ -6,6 +6,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
 export _CHIMERA_INSTALLER=1 LIB_DIR="${SCRIPT_DIR}/lib" DATA_DIR="${SCRIPT_DIR}/data" LOG_FILE="${T}/log" SKIPPED_LOG="${T}/skipped" DRY_RUN=0
+export CHECKPOINT_PAUSE=0
 export MOUNTPOINT="${T}/mnt" CHECKPOINT_DIR="${T}/mnt/tmp/cp"
 : > "${LOG_FILE}"
 for _m in constants logging utils bootstrap system; do source "${LIB_DIR}/${_m}.sh"; done
@@ -34,13 +35,16 @@ _repair() {
               "audit ")         printf '%b' "${AUDIT_ETC}" ;;
               "info -q")        printf '%s\n' ${INSTALLED} ;;
               "info --who-owns") local rc=0; for f in "${@:3}"; do if [[ "${f}" == */tool.d/* ]]; then rc=1; else echo "${f} is owned by $(basename "${f}" | tr . -)-pkg-1.2_p3-r4"; fi; done; return "${rc}" ;;
+              "fix "*|"upgrade "*) echo "apk $* [world: $(paste -sd' ' - < "${M}/etc/apk/world")]" >> "${T}/calls"
+                  # "fix" skips what the repository does not have any more
+                  if [[ "$1" != fix || -z "${MOVED_ON:-}" ]]; then AUDIT="${STAYS:-}"; fi ;;
               *) echo "apk $* [world: $(paste -sd' ' - < "${M}/etc/apk/world")]" >> "${T}/calls" ;;
           esac
       }
       # xargs starts a program, not a function
       xargs() { local -a a=(); if [[ "$2" == apk ]]; then readarray -d '' -t a; [[ ${#a[@]} -eq 0 ]] || apk "${@:3}" "${a[@]}"; else command xargs "$@"; fi; }
       chroot_exec() { case "$1" in depmod*) echo "$1" >> "${T}/calls"; echo x > "${M}/lib/modules/6.1/modules.dep"; echo x > "${M}/lib/modules/6.1/modules.dep.bin" ;;
-                                   *lsinitramfs*|*cpio*) printf "%s\n" usr/bin/sh /ext4.ko ;; *) echo "image" >> "${T}/calls" ;; esac; }
+                                   *lsinitramfs*|*cpio*) [[ -n "${BAD_IMAGE:-}" && ! -s "${T}/calls" ]] || printf "%s\n" usr/bin/sh /ext4.ko ;; *) echo "image" >> "${T}/calls" ;; esac; }
       try() { shift; "$@"; }
       touch "${M}/boot/initrd.img-6.1"
       apk_repair_interrupted ) >"${T}/out" 2>&1 || echo "CODE $?" >> "${T}/calls"
@@ -54,7 +58,13 @@ assert_eq "…from the last checkpoint" "base kernel" "$(paste -sd' ' "${M}/etc/
 _fresh; _after bootstrap; printf 'base\nkernel\nnew\n' > "${M}/etc/apk/world"; _repair >/dev/null
 assert_eq "a longer one is left as it is" "base kernel new" "$(paste -sd' ' "${M}/etc/apk/world")"
 _fresh; _after bootstrap; printf 'ba' > "${M}/etc/apk/world"; _repair >/dev/null
-assert_eq "cut in half: what is missing comes back" "ba base kernel" "$(paste -sd' ' "${M}/etc/apk/world")"
+assert_eq "cut in half: what is missing comes back, and a name that is none does not stay" "base kernel" "$(paste -sd' ' "${M}/etc/apk/world")"
+_fresh; _after bootstrap; printf 'base\nkernel\nnew\nplas' > "${M}/etc/apk/world"; INSTALLED="base kernel new"; _repair >/dev/null
+assert_eq "cut in a new name: that one goes, a new package that is installed stays" "base kernel new" "$(paste -sd' ' "${M}/etc/apk/world")"
+_fresh; _after bootstrap; printf 'broken' > "${M}${WORLD_ON_TARGET}.new"; checkpoint_set preflight >/dev/null
+assert_eq "a copy left half-written does not replace the good one" "base kernel" "$(paste -sd' ' "${M}${WORLD_ON_TARGET}")"
+_fresh; _after bootstrap; printf 'ba\n' > "${M}/etc/apk/world"; checkpoint_set preflight >/dev/null
+assert_eq "…nor does the list before it has been looked at" "base kernel" "$(paste -sd' ' "${M}${WORLD_ON_TARGET}")"
 _fresh; _after bootstrap; rm "${M}${WORLD_ON_TARGET}"; : > "${M}/etc/apk/world"; _repair >/dev/null
 assert_eq "no copy (an older installer): everything that is installed" "base kernel" "$(paste -sd' ' "${M}/etc/apk/world")"
 _fresh; _after bootstrap; rm "${M}${WORLD_ON_TARGET}"; : > "${M}/etc/apk/world"; INSTALLED=""
@@ -93,6 +103,12 @@ sleep 1.1; : > "${M}/etc/tool.d/base.files"; echo mine > "${M}/etc/tool.d/mine";
 assert_eq "a file no package knows does not hide the damaged ones" "apk fix --update-cache --reinstall tool-pkg [world: base kernel]" "$(_repair)"
 assert_eq "a package apk does not know yet: its empty file is out of the way before apk starts" "gone mine" "$([[ -e "${M}/etc/tool.d/base.files" ]] && echo there || echo gone) $(cat "${M}/etc/tool.d/mine")"
 assert_eq "…an empty one from before the last checkpoint is meant to be empty" "there" "$([[ -e "${M}/etc/old-empty" ]] && echo there || echo gone)"
+_fresh; _after bootstrap apk_update; : > "${M}/usr/bin/tool"; AUDIT='U usr/bin/tool\n'
+assert_eq "the repository has only a newer version: updated" "apk fix --update-cache --reinstall tool-pkg [world: base kernel]|apk upgrade --update-cache [world: base kernel]" "$(MOVED_ON=1 _repair)"
+_fresh; _after bootstrap apk_update; : > "${M}/usr/bin/tool"; AUDIT='U usr/bin/tool\n'; : > "${SKIPPED_LOG}"; STAYS="${AUDIT}" _repair >/dev/null
+assert_eq "still damaged after all of it: said at the end of the installation" "Repairing packages: tool-pkg" "$(cut -f2 "${SKIPPED_LOG}")"
+_fresh; _after bootstrap apk_update; : > "${M}/etc/shadow.lock"; _repair >/dev/null
+assert_eq "a package was cut off while it made an account: its lock goes" gone "$([[ -e "${M}/etc/shadow.lock" ]] && echo there || echo gone)"
 _fresh; assert_eq "no checkpoint: nothing to compare with" "" "$(_repair)"
 
 echo "=== The list of kernel modules ==="
@@ -119,7 +135,21 @@ assert_eq "…with them, unpacked in the image" "starts" "$(FS=btrfs _image 'ker
 assert_eq "…or one of them in the kernel" "starts" "$(FS=btrfs _image 'kernel/fs/btrfs/btrfs.ko\nkernel/lib/raid6/raid6_pq.ko\n' 'kernel/crypto/xor.ko')"
 assert_eq "no shell in it: the kernel would find no init" "no" "$(NOSH="" _image 'kernel/fs/xfs/xfs.ko\n' '')"
 assert_eq "there is no image" "no" "$(_image none '')"
-assert_eq "it cannot be looked into: no false alarm" "starts" "$(_image '' '')"
+assert_eq "empty or damaged: said" "no" "$(_image '' '')"
+_fresh; _after apk_update kernel
+assert_eq "the power went out while it was written: made again, although every package is whole" "depmod 6.1|image" "$(BAD_IMAGE=1 _repair)"
+# chroot_exec puts LIVE_OUTPUT before the command: before a { that was a syntax error, the
+# list came back empty, and in a real installation every image was fine
+assert_eq "the command that looks into it is one a shell can read" "ok" "$( source "${LIB_DIR}/chroot.sh"; MOUNTPOINT=/x; chroot() { shift 3; if /bin/sh -n -c "$1" 2>/dev/null; then echo ok > "${T}/parsed"; fi; }
+    _fresh() { :; }; mkdir -p "${T}/y/boot"; touch "${T}/y/boot/initrd.img-6.1"; MOUNTPOINT="${T}/y"; LIVE_OUTPUT=1; check_initramfs >/dev/null 2>&1 || true; cat "${T}/parsed" )"
+# Two kernels: the image of one is not judged by the modules of the other
+_two() { ( _fresh; for k in aa bb; do mkdir -p "${M}/lib/modules/${k}/kernel"; done; touch "${M}/boot/initrd.img-aa"; echo 'kernel/fs/xfs/xfs.ko: kernel/lib/old.ko' > "${M}/lib/modules/bb/modules.dep"; echo 'kernel/fs/xfs/xfs.ko:' > "${M}/lib/modules/aa/modules.dep"
+          echo "$2" > "${M}/lib/modules/bb/modules.builtin"; chroot_exec() { printf 'usr/bin/sh\n%b' "${LIST}"; }; LIST="$1"; FILESYSTEM=xfs; if check_initramfs >/dev/null 2>&1; then echo starts; else echo no; fi ); }
+assert_eq "what only the other kernel needs is not missing" "starts" "$(_two 'kernel/fs/xfs/xfs.ko\n' '')"
+assert_eq "what is built into the other one is" "no" "$(_two '' 'kernel/fs/xfs/xfs.ko')"
+# Both in the same second: what a finished step has left empty on purpose is no damage
+_fresh; ( unset CHECKPOINT_PAUSE; : > "${M}/etc/on-purpose"; checkpoint_set apk_update >/dev/null; : > "${M}/etc/later" ); _repair >/dev/null
+assert_eq "written right before the checkpoint: stays; right after it: goes" "there gone" "$(for f in on-purpose later; do [[ -e "${M}/etc/${f}" ]] && echo there || echo gone; done | paste -sd' ')"
 
 echo ""
 echo "=== Results ==="

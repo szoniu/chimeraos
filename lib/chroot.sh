@@ -77,8 +77,9 @@ chroot_exec() {
     fi
 
     # Pass LIVE_OUTPUT so try() inside chroot shows output on terminal via tee
+    # Not "LIVE_OUTPUT=1 command": before a { or an if that is a syntax error
     local env_prefix=""
-    [[ "${LIVE_OUTPUT:-0}" == "1" ]] && env_prefix="LIVE_OUTPUT=1 "
+    [[ "${LIVE_OUTPUT:-0}" == "1" ]] && env_prefix="export LIVE_OUTPUT=1; "
 
     chroot "${MOUNTPOINT}" /bin/sh -c "${env_prefix}$*"
 }

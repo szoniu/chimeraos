@@ -38,9 +38,9 @@ assert_eq "…groups, shell and home, in a command the shell can read" "1 0" \
     "$(grep -c 'groupadd -g .* jan; } && usermod -s [^ ]*sh -aG wheel jan && .*/home/jan' "${T}/completed") $(rc=0; sh -n "${T}/completed" || rc=$?; echo "${rc}")"
 assert_eq "nobody is not one of ours, whatever its number" "useradd password" "$(_phase nobody)"
 assert_eq "an account of the system by that name: useradd is to refuse it" "useradd password" "$(_phase system)"
-mkdir -p "${MOUNTPOINT}/etc"; touch "${MOUNTPOINT}"/etc/{shadow.ciomTZntL,passwd.cioABCDEF,shadow+,gshadow.lock,passwd.812,passwd,passwd-,shadow.new,shadow.cio}
+mkdir -p "${MOUNTPOINT}/etc"; touch "${MOUNTPOINT}"/etc/{shadow.ciomTZntL,passwd.cioABCDEF,shadow+,gshadow.lock,passwd.812,passwd.20261230,shadow.1.bak,passwd,passwd-,shadow.new,shadow.cio}
 _phase no >/dev/null
-assert_eq "copies of the hashes and locks of an interrupted useradd or chpasswd go, nothing else does" "passwd passwd- shadow.cio shadow.new" \
+assert_eq "copies of the hashes and locks of an interrupted useradd or chpasswd go, nothing else does" "passwd passwd- passwd.20261230 shadow.1.bak shadow.cio shadow.new" \
     "$(find "${MOUNTPOINT}/etc" -mindepth 1 ! -name '*doas*' | sed 's|.*/||' | LC_ALL=C sort | paste -sd' ' -)"
 assert_eq "a dry run shows the account being made" "useradd password" "$(DRY_RUN=1 _phase yes)"
 

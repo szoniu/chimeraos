@@ -15,16 +15,17 @@ screen_filesystem_select() {
             # The partition is the user's: ask before creating anything on it
             if [[ "${FILESYSTEM}" == "btrfs" ]]; then
                 BTRFS_SUBVOLUMES=""
-                if dialog_yesno "Btrfs Subvolumes" \
+                local create=0
+                dialog_yesno "Btrfs Subvolumes" \
                     "Detected btrfs on ${ROOT_PARTITION}.\n\n\
 Create default subvolumes?\n\n\
   @           -> /\n\
   @home       -> /home\n\
   @var-log    -> /var/log\n\
   @snapshots  -> /.snapshots\n\n\
-Select No to skip subvolume creation. An existing @ is still used."; then
-                    BTRFS_SUBVOLUMES="${BTRFS_DEFAULT_SUBVOLUMES}"
-                fi
+Select No to skip subvolume creation. An existing @ is still used." || create=$?
+                if [[ ${create} -gt 1 ]]; then return "${TUI_BACK}"; fi
+                if [[ ${create} -eq 0 ]]; then BTRFS_SUBVOLUMES="${BTRFS_DEFAULT_SUBVOLUMES}"; fi
                 export BTRFS_SUBVOLUMES
             fi
 
@@ -84,14 +85,14 @@ Example: @:/:@home:/home:@var-log:/var/log" \
 
     # LUKS encryption option
     LUKS_ENABLED="${LUKS_ENABLED:-no}"
-    if dialog_yesno "LUKS Encryption" \
+    local answer=0
+    dialog_yesno "LUKS Encryption" \
         "Would you like to encrypt the root partition with LUKS?\n\n\
 This adds full disk encryption for security.\n\
-You will be asked for a passphrase during boot."; then
-        LUKS_ENABLED="yes"
-    else
-        LUKS_ENABLED="no"
-    fi
+You will be asked for a passphrase during boot." || answer=$?
+    # Esc goes back. It used to mean "do not encrypt".
+    if [[ ${answer} -gt 1 ]]; then return "${TUI_BACK}"; fi
+    if [[ ${answer} -eq 0 ]]; then LUKS_ENABLED="yes"; else LUKS_ENABLED="no"; fi
     export LUKS_ENABLED
 
     einfo "Filesystem: ${FILESYSTEM}, LUKS: ${LUKS_ENABLED}"

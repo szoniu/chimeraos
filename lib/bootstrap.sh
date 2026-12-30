@@ -144,14 +144,16 @@ _restore_empty_configs() {
     done < <(find "${MOUNTPOINT}/etc" -type f -name '*.apk-new' -print0 2>/dev/null)
 }
 
-# _newer_than <file> — Of the paths on stdin, below the target, those changed since then
+# _newer_than <file> — Of the paths on stdin, below the target, those changed after it
+# Whole seconds: checkpoint_set waits for the next one, so what was written before the
+# checkpoint is never taken for later.
 # By the time of the change: apk gives files the date of their package. Two kinds of stat:
 # busybox and coreutils, or the one of BSD (Chimera).
 _newer_than() {
     local since how=(-c "%Z %n")
     if stat -c %Y "$1" >/dev/null 2>&1; then since=$(stat -c %Y "$1"); else since=$(stat -f %m "$1") || return 0; how=(-f "%c %N"); fi
     ( cd "${MOUNTPOINT}" && tr '\n' '\0' | xargs -0 stat "${how[@]}" 2>/dev/null ) | \
-        awk -v since="${since}" '$1 >= since { sub(/^[0-9]+ /, ""); print }' || true
+        awk -v since="${since}" '$1 > since { sub(/^[0-9]+ /, ""); print }' || true
 }
 
 # _target_apk — apk working on the target, but the one of the live system: after a power
@@ -176,12 +178,39 @@ restore_apk_world() {
     while IFS= read -r line; do
         if [[ -n "${line}" && $'\n'"${have}"$'\n' != *$'\n'"${line}"$'\n'* ]]; then lost+="${line}"$'\n'; fi
     done <<< "${wanted}"
-    if [[ -n "${lost}" ]]; then
+    # Cut off in the middle of a name it wants a package that does not exist, and apk
+    # refuses to do anything at all. Of what only the damaged list has, installed packages
+    # stay; the others are asked for again by the step that has not finished.
+    if [[ -n "${lost}" || ( -s "${world}" && -n "$(tail -c 1 "${world}")" ) ]]; then
+        local installed kept="" name
+        installed=$'\n'$(_target_apk info -q 2>/dev/null)$'\n' || installed=$'\n'
+        while IFS= read -r line; do
+            name="${line%%[<>=~@]*}"
+            if [[ $'\n'"${wanted}"$'\n' == *$'\n'"${line}"$'\n'* || "${installed}" == *$'\n'"${name}"$'\n'* ]]; then kept+="${line}"$'\n'; fi
+        done <<< "${have}"
         ewarn "The list of installed packages was damaged by the interruption, restoring it"
-        printf '%s\n' "${have}" "${lost}" | sed '/^$/d' | LC_ALL=C sort -u > "${world}.new"
+        printf '%s\n' "${kept}" "${lost}" | sed '/^$/d' | LC_ALL=C sort -u > "${world}.new"
         mv -f "${world}.new" "${world}"
     fi
     [[ -s "${world}" ]] || die "/etc/apk/world of the new system is empty: apk would remove everything. Nothing was changed. To install again, run ./install.sh"
+}
+
+# _damaged_files <checkpoint> — Files of packages that are not what they have to be
+# U: not what the package has brought. One changed before the checkpoint is a setting of a
+# finished step. X: gone; in /etc somebody may have removed it on purpose.
+_damaged_files() {
+    local all
+    all=$(_target_apk audit --system 2>/dev/null) || true
+    sed -n 's/^U //p' <<< "${all}" | _newer_than "$1"
+    sed -n 's/^X //p' <<< "${all}" | grep -v '^etc/' || true
+}
+
+# _owners — The packages of the files on stdin, on one line
+_owners() {
+    # A file no package knows makes it end with an error, after it has answered for the others
+    sed '/^$/d; s|^|/|' | tr '\n' '\0' | \
+        { xargs -0 apk --root "${MOUNTPOINT}" info --who-owns 2>/dev/null || true; } | \
+        sed -n 's/.* is owned by \(.*\)-[^-]*-r[0-9]*$/\1/p' | sort -u | paste -sd' ' -
 }
 
 # apk_repair_interrupted — Make good what an interrupted phase has left behind
@@ -193,7 +222,7 @@ restore_apk_world() {
 # has no driver, nobody says a word, and the finished system does not start.
 apk_repair_interrupted() {
     [[ "${DRY_RUN:-0}" != "1" ]] || return 0
-    local cp_name last="" file files empty="" owners
+    local cp_name last="" file empty="" owners left
     for cp_name in "${CHECKPOINTS[@]}"; do
         # Every run does this one again, so it is always the newest and says nothing
         if [[ "${cp_name}" == "preflight" ]]; then continue; fi
@@ -205,6 +234,9 @@ apk_repair_interrupted() {
 
     einfo "Checking the packages after the last finished step..."
     restore_apk_world
+    # A package can bring an account of its own: cut off there, it leaves a lock, and the
+    # next one is not made, without an error
+    _drop_account_leftovers
     # What is in /etc is ours or the user's, and only an empty file is damage. Out of the
     # way before apk starts: it would keep the file and put the right one next to it. And a
     # package can add a line to its own file, then nobody sees any more that it was empty:
@@ -223,15 +255,7 @@ apk_repair_interrupted() {
         _restore_empty_configs
         lost=yes
     fi
-    # U: not what the package has brought. One changed before the last checkpoint is a
-    # setting of a finished step.
-    files=$(_target_apk audit --system 2>/dev/null | sed -n 's/^U //p' | _newer_than "${last}")
-    # X: gone. In /etc somebody may have removed it on purpose.
-    files+=$'\n'$(_target_apk audit --system 2>/dev/null | sed -n 's/^X //p' | grep -v '^etc/' || true)
-    # A file no package knows makes it end with an error, after it has answered for the others
-    owners=$(printf '%s\n' "${files}" "${empty}" | sed '/^$/d; s|^|/|' | tr '\n' '\0' | \
-        { xargs -0 apk --root "${MOUNTPOINT}" info --who-owns 2>/dev/null || true; } | \
-        sed -n 's/.* is owned by \(.*\)-[^-]*-r[0-9]*$/\1/p' | sort -u | paste -sd' ' -)
+    owners=$({ _damaged_files "${last}"; printf '%s\n' "${empty}"; } | _owners)
 
     if [[ -n "${owners}" ]]; then
         local -a list
@@ -239,22 +263,39 @@ apk_repair_interrupted() {
         ewarn "Damaged by the interruption: ${list[*]}"
         try "Reinstalling ${#list[@]} damaged packages" _target_apk fix --update-cache --reinstall "${list[@]}"
         _restore_empty_configs
+        # The repository keeps only the newest version. When it has moved on since then,
+        # "fix" skips the package, and that is no error to it.
+        if [[ -n "$(_damaged_files "${last}")" ]]; then
+            try "Updating the packages" _target_apk upgrade --update-cache
+            _restore_empty_configs
+            left=$(_damaged_files "${last}" | _owners)
+            if [[ -n "${left}" ]]; then
+                ewarn "Still damaged: ${left}"
+                printf '%s\t%s\tcmd: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "Repairing packages: ${left}" \
+                    "apk fix --reinstall ${left}" >> "${SKIPPED_LOG}" || true
+            fi
+        fi
     fi
-    # Before that phase is done it makes the image itself
-    if checkpoint_reached "kernel" && [[ -n "${owners}${lost}" || -n "$(_damaged_module_lists)" ]]; then
-        try "Generating initramfs" make_initramfs
-        # Not before that phase: crypttab may not have been there yet
+    # Before that phase is done it makes the image itself. The image belongs to no package:
+    # whether it is whole, only a look into it can tell.
+    if checkpoint_reached "kernel"; then
+        # dm-crypt not before that phase: crypttab may not have been there yet
         local -a drivers=()
         if [[ "${LUKS_ENABLED:-no}" == "yes" ]] && checkpoint_reached "bootloader"; then drivers=("dm-crypt"); fi
-        try "Checking the initramfs" check_initramfs "${drivers[@]}"
+        if [[ -n "${owners}${lost}" || -n "$(_damaged_module_lists)" ]] || ! check_initramfs "${drivers[@]}" >/dev/null 2>&1; then
+            try "Generating initramfs" make_initramfs
+            try "Checking the initramfs" check_initramfs "${drivers[@]}"
+        fi
     fi
+    # The next power cut must not undo it
+    sync -f "${MOUNTPOINT}" 2>/dev/null || sync
 }
 
 # _missing_from_database — Packages on the list that apk does not know to be installed
 _missing_from_database() {
     local installed name
     installed=$'\n'$(_target_apk info -q 2>/dev/null)$'\n' || installed=$'\n'
-    while IFS= read -r name; do
+    while IFS= read -r name || [[ -n "${name}" ]]; do
         name="${name%%[<>=~@]*}"
         # "!name" must not be there, "cmd:name" is no name of a package
         [[ -n "${name}" && "${name}" != "!"* && "${name}" != *:* ]] || continue

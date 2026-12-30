@@ -18,7 +18,7 @@ mkdir -p "${T}/sys/class/block/vdz1"; echo 1 > "${T}/sys/class/block/vdz1/partit
 # _grub <what efibootmgr lists> — what the GRUB phase asks of the firmware, or says
 _grub() {
     ( export SYSFS="${T}/sys"; ESP_PARTITION=/dev/vdz1 ENTRIES="$1" LUKS_ENABLED=no PARTITION_SCHEME=auto
-      blkid() { [[ -n "${NO_UUID:-}" ]] || echo "new-uuid"; }
+      blkid() { [[ -n "${NO_UUID:-}" ]] || echo "${UUID:-new-uuid}"; }
       whole_disk_of() { echo /dev/vdz; }; mountpoint() { return 0; }; apk_install() { :; }
       chroot_exec() {
           case "$1" in
@@ -39,6 +39,13 @@ echo "=== The entry of the firmware, right after grub-install ==="
 # computer it says "already registered", and the finished system does not start.
 assert_eq "left by an earlier installation: one more is added, none deleted" "${ADD}" "$(_grub "${OLD}")"
 assert_eq "it is there: nothing to do" "" "$(_grub "${OLD}"$'\n'"${NEW}")"
+assert_eq "…switched off: the firmware does not try it" "${ADD}" "$(_grub "${NEW/\* / }")"
+assert_eq "…not in the order: the same" "${ADD}" "$(_grub $'BootOrder: 0003,0000\n'"${NEW}")"
+assert_eq "…in the order" "" "$(_grub $'BootOrder: 0003,0002\n'"${NEW}")"
+# An ESP on a disk with an MBR: blkid and efibootmgr write it each in its own way
+MBR='Boot0002* chimera	HD(1,MBR,0x1a2b3c4d,0x800,0x100000)/\EFI\chimera\grubx64.efi'
+assert_eq "on a disk with an MBR it is found as well, not added every time" "" "$(UUID=1a2b3c4d-01 _grub "${MBR}")"
+assert_eq "…the one of another partition is not it" "${ADD}" "$(UUID=1a2b3c4d-02 _grub "${MBR}")"
 assert_eq "another system on the same ESP is not ours" "${ADD}" "$(_grub "${OTHER}")"
 assert_eq "it cannot be checked: a warning, no guessing" "WARN Cannot check" "$(NO_UUID=1 _grub "${OLD}" | cut -c1-17)"
 
