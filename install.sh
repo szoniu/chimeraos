@@ -319,6 +319,7 @@ main() {
             run_configuration_wizard
             ;;
         install)
+            if [[ ${CONFIG_GIVEN} -eq 0 ]]; then require_own_config; fi
             config_load "${CONFIG_FILE}"
             init_dialog
             screen_progress
