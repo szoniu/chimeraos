@@ -246,7 +246,8 @@ validate_config() {
        [[ "${PARTITION_SCHEME:-}" == "dual-boot" && "${ESP_REUSE:-no}" == "yes" ]] && \
        [[ -n "${ESP_PARTITION:-}" && -b "${ESP_PARTITION:-}" ]]; then
         local _esp_tmp="/tmp/chimera-esp-check-$$"
-        if mkdir -p "${_esp_tmp}" && mount -o ro "${ESP_PARTITION}" "${_esp_tmp}" 2>/dev/null; then
+        # FAT only: with a journal "ro" would write to it
+        if mkdir -p "${_esp_tmp}" && mount -t vfat -o ro "${ESP_PARTITION}" "${_esp_tmp}" 2>/dev/null; then
             local _esp_free_mib
             _esp_free_mib=$(df -BM "${_esp_tmp}" 2>/dev/null | awk 'NR==2 {gsub(/M/,"",$4); print $4}')
             umount "${_esp_tmp}" 2>/dev/null

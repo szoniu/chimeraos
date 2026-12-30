@@ -470,6 +470,7 @@ _execute_phase() {
 
     maybe_exec "after_${phase_name}"
     checkpoint_set "${phase_name}"
+    if [[ "${phase_name}" == "disks" ]]; then checkpoint_settle; fi
     # Only now: `finalize` says that this system is finished. The config carries password
     # hashes: the copy for --resume and those next to the installer, whatever their names.
     if [[ "${phase_name}" == "finalize" ]]; then
