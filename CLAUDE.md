@@ -242,6 +242,11 @@ Obsługa locale i pakietów językowych:
 - **`bootstrap_install` opróżnia dysk docelowy**, a są tam już punkty kontrolne, konfiguracja i log. Idą na bok i wracają zaraz po sprzątaniu, przed bootstrapem (`chimera-bootstrap -f`; starszy bez `-f` dostaje pusty katalog, a dane wracają po nim albo w pułapce wyjścia), bo ta faza najbardziej zależy od sieci. Bez katalogu logu następny komunikat kończył instalację. Punkty faz od `bootstrap` w górę są kasowane (`checkpoint_drop_from`), a przed `rm -rf` nic nie może być zamontowane pod spodem.
 - **„Nic nie znaleziono” wolno powiedzieć tylko wtedy, gdy naprawdę zajrzano wszędzie:** brak roota, `lsblk` albo `blkid`, partycja nie do zamontowania i zamknięty kontener mają własny komunikat (`RESUME_PROBLEM`, kod 3), bo tamten odsyła do nowej instalacji.
 - **Na cudzą partycję zagląda się przez `mount_untouched` … `release_untouched`, nigdy przez `mount -o ro`** (void#56): montowanie do odczytu odtwarza dziennik ext4, xfs i btrfs, czyli zapisuje, a pod zahibernowanym systemem niszczy to jego pliki. Partycja jest tylko do odczytu aż do odmontowania, po Ctrl+C zwalnia ją `cleanup` (`UNTOUCHED_LIST`). Z dziennikiem montowana jest tylko nasza niedokończona instalacja (`_is_resumable`); punkty kontrolne stawia na miejsce `checkpoint_settle`, bo xfs trzyma je do pół minuty w dzienniku.
+- **xfs bez dziennika bywa nie do odczytania** (void#57): katalog z punktami kontrolnymi w połowie zmiany daje błąd, a nie „nie ma”. Dlatego `checkpoint_set` za każdym razem woła `checkpoint_settle`, a gdy mimo to katalogu nie da się otworzyć (`_is_half_written`), `--resume` pyta, czyja to partycja, i dopiero po „tak” odtwarza dziennik.
+- **Czego dysk nie mówi, o to się pyta:** partycja swap obok innego systemu dopiero po „tak”, subwolumin spoza układu z pytaniem o punkt montowania (puste = zostaw), a brak swapu przed jego fazą to „nie wiadomo”, nie `none`. Inny system na tym samym dysku znaczy dual-boot (`scheme_from_neighbours`).
+- **`apk` nie czeka na dysk, więc po odcięciu prądu naprawia `apk_repair_interrupted`** (void#57), wołane przy każdym wejściu w przerwaną instalację. Z pustym `/etc/apk/world` następne `apk add` albo `apk upgrade` usuwa cały system i kończy się kodem 0, dlatego lista ma kopię z ostatniego punktu kontrolnego (`WORLD_ON_TARGET`) i wraca przed pierwszym `apk`. Przy pustej bazie `apk audit` milczy, więc baza jest porównywana z listą. Uszkodzone pakiety instaluje od nowa `apk` z nośnika (`--root`), bo ten w środku może nie działać.
+- **Obraz startowy z pustej listy modułów powstaje bez sterowników i bez błędu.** `make_initramfs` robi przedtem `depmod`, a `check_initramfs` sprawdza w obrazie sterownik systemu plików razem z modułami, których wymaga. `dm-crypt` dopiero po fazie bootloadera. Próba: `tests/e2e/apk-repair.sh` (Docker).
+- **Po `useradd` i `chpasswd` przerwanych odcięciem prądu zostaje kopia `/etc/shadow` z hashami** (`shadow.cioXXXXXX`, w starszych wersjach `shadow+`) i blokada, przez którą `useradd` odmawia pracy. Sprząta je `_drop_account_leftovers`. Próba z prawdziwymi narzędziami: `tests/e2e/accounts.sh` (Docker).
 - **Brak systemu na partycji znaczy, że naprawdę go nie ma.** Szuka się w każdym subwoluminie btrfs (`_os_releases`), nie według listy nazw. Czego nie da się przeczytać, jest w `UNREADABLE_PARTITIONS` i wymaga `ERASE`, jak LUKS.
 - **O zajętą nazwę kontenera pytaj przez `MAPPER_DIR`**, a test, który ładuje `lib/disk.sh`, ustawia własny katalog: komputer, na którym biegną testy, może mieć prawdziwy `/dev/mapper/cryptroot`.
 - **Testy zaślepiają polecenia** (`lsblk`, `mount`, `findmnt`, `blkid`), nie funkcje instalatora, i w kodzie nie ma gałęzi „tylko dla testów”: osobna droga ukrywała błędy samego montowania.
@@ -268,6 +273,10 @@ bash tests/test_gum_keys.sh        # Enter przed narysowaniem okna gum, stan ter
 bash tests/test_preflight.sh      # Sieć bez pinga, także po HTTPS
 bash tests/test_empty_configs.sh  # Pliki w /etc puste po odcięciu prądu, obok .apk-new
 bash tests/test_users.sh          # Faza kont, także uruchomiona drugi raz
+bash tests/test_apk_repair.sh       # Pusta lista i baza pakietów, uszkodzone pliki, obraz bez sterownika
+bash tests/test_efi_entry.sh        # Wpis UEFI wskazuje tę partycję, nie starą
+bash tests/e2e/apk-repair.sh        # To samo z prawdziwym apk (Docker, 2 minuty)
+bash tests/e2e/accounts.sh          # Konto i hashe po odcięciu prądu, prawdziwe useradd i chpasswd (Docker)
 bash tests/test_zram_service.sh   # Usługa zram czytana tak, jak czyta ją dinit
 ```
 
