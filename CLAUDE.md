@@ -74,7 +74,7 @@ data/
 
 presets/                — desktop-amd.conf, desktop-intel.conf, desktop-nvidia-open.conf
 hooks/                  — *.sh.example
-tests/                  — test_config, test_disk, test_dualboot_partition, test_infer_config, test_multiboot, test_preset_wizard, test_resume, test_progress, test_resume_flow, test_luks_container, test_gum_keys, test_bundled_gum, test_preflight, test_empty_configs, test_zram_service, test_shrink, shellcheck
+tests/                  — test_config, test_config_values, test_disk, test_dualboot_partition, test_infer_config, test_multiboot, test_preset_wizard, test_resume, test_progress, test_resume_flow, test_luks_container, test_gum_keys, test_bundled_gum, test_preflight, test_empty_configs, test_zram_service, test_shrink, shellcheck
 ```
 
 ### Kluczowe moduly
@@ -237,7 +237,9 @@ Obsługa locale i pakietów językowych:
 - **Gotowego systemu nie wolno nadpisać po cichu.** `--install` zagląda na to, co ma skasować (`_finished_systems`, także gdy nic nie jest zamontowane: na końcu instalacji dysk jest odmontowany przed ostatnim oknem), i wymaga wpisania ERASE; z `--non-interactive` się zatrzymuje. Zamknięta partycja szyfrowana, nieaktywny LVM, root nie do zamontowania i dysk, którego nie da się obejrzeć, liczą się jako „nie da się wykluczyć”. Dual-boot w wolne miejsce pyta tylko o ukończony system. Kreator pyta o ERASE sam. Schemat ręczny niczego nie formatuje, więc nie rusza roota, na którym jest jakikolwiek plik (`_refuse_used_root`, drugi raz po zamontowaniu). Znakiem ukończonego systemu jest punkt kontrolny w /tmp: system używany od dawna mógł go już stracić. `system_finalize` nie kasuje punktów ani konfiguracji: przerwanie w tym miejscu zostawiałoby gotowy system bez śladu. Konfiguracja (hashe) znika dopiero po punkcie `finalize`.
 - **Nazwy partycji z zapisanej konfiguracji są nieaktualne po restarcie.** `rebase_on_found_partition` przelicza je od partycji, na której leżą dane. Na tym samym dysku tożsamością jest numer partycji; ESP albo swap na innym dysku tylko po UUID (fstab albo `ESP_UUID`/`SWAP_UUID`), inaczej stop. `ROOT_UUID` mówi, czyja jest konfiguracja.
 - **Punkty kontrolne w `/tmp` na dysku to jeszcze nie przerwana instalacja:** ukończony system też je ma (`finalize` = pomijany), tak samo system, z którego uruchomiono instalator. Czytane jest tylko to, co należy do roota i nie jest dowiązaniem.
-- **Konfiguracja z dysku to dane, nie kod:** `config_load` wykonuje plik jako powłokę, więc `_is_plain_config` wpuszcza tylko linie `NAZWA='wartość'`.
+- **Konfiguracja i preset to dane, nie kod.** `--install` bez `--config` czyta plik o stałej nazwie z `/tmp`, który może podłożyć każdy, a `config_load` go wczytuje jako powłokę. Dlatego przechodzą tylko linie, których wartość jest zwykłym tekstem (`_config_plain_lines`), a jedna zła odrzuca cały plik.
+- **Zwykły tekst też potrafi się wykonać później** (`_config_values_fit`): bash liczy `a[$(…)]` w `[[ x -le 0 ]]`. Reszta wartości trafia do poleceń powłoki nowego systemu (`chroot_exec`), więc nie może mieć znaków, które powłoka rozumie. Nowa zmienna liczbowa idzie na listę liczb, a z wolnym tekstem na listę wyjątków. Test: `tests/test_config_values.sh`.
+- **Konfiguracja z dysku przy `--resume`:** `_is_plain_config` wpuszcza tylko linie `NAZWA='wartość'`, a plik, którego nie wziąłby `config_load` (`config_is_safe`), liczy się jako uszkodzony i ustawienia są odtwarzane z systemu.
 - **Wybór innego dysku w kreatorze `--resume` = nowa instalacja na nim** (`resume_abandon`): stary dysk zostaje nietknięty, razem z punktami kontrolnymi. Ten sam dysk = wznowienie bez pytania o schemat (`_keep_resumed_disk`).
 - **Kopia danych z dysku leży we własnym katalogu** (`_RESUME_DIR`), nie w `CHECKPOINT_DIR` z `/tmp`; zwykłe uruchomienie punkty z `/tmp` kasuje, bo nie mówią nic o wybranym dysku.
 - `mount_filesystems` przerywa, gdy w `MOUNTPOINT` jest root innego dysku. `checkpoint_set` najpierw zrzuca dane na dysk (`sync -f`).
@@ -265,6 +267,7 @@ Obsługa locale i pakietów językowych:
 
 ```bash
 bash tests/test_config.sh          # Config round-trip
+bash tests/test_config_values.sh   # Konfiguracja i preset są czytane, nigdy wykonywane
 bash tests/test_disk.sh            # Disk planning
 bash tests/test_infer_config.sh    # Config inference from installed system
 bash tests/test_multiboot.sh       # Multi-OS detection + dual-boot

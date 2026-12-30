@@ -185,7 +185,8 @@ _copy_resume_data() {
         rm -f "${CONFIG_FILE}"
         ( umask 077; cp "${root}${CONFIG_ON_TARGET}" "${CONFIG_FILE}" ) || return 1
         # TARGET_DISK comes first, so a file cut off further on still has it
-        if _is_plain_config "${CONFIG_FILE}"; then
+        # What config_load would refuse counts as damaged too: here it can still be worked out
+        if _is_plain_config "${CONFIG_FILE}" && config_is_safe "${CONFIG_FILE}"; then
             RESUME_HAS_CONFIG=1
         else
             ewarn "The config on the disk is damaged — working it out from the installed system"
