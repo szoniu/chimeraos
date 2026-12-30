@@ -205,6 +205,15 @@ apk_repair_interrupted() {
 
     einfo "Checking the packages after the last finished step..."
     restore_apk_world
+    # What is in /etc is ours or the user's, and only an empty file is damage. Out of the
+    # way before apk starts: it would keep the file and put the right one next to it. And a
+    # package can add a line to its own file, then nobody sees any more that it was empty:
+    # an initramfs came out of that without a shell. apk itself does not know these files
+    # when it was cut off before it wrote its database.
+    while IFS= read -r file; do
+        [[ -n "${file}" ]] || continue
+        rm -f "${MOUNTPOINT}/${file}"; empty+="${file}"$'\n'
+    done <<< "$(cd "${MOUNTPOINT}" && find etc -xdev -type f -size 0 ! -path 'etc/apk/*' 2>/dev/null | _newer_than "${last}")"
     # The database can be the empty file: then nothing is installed, and an audit of
     # nothing finds no damage. "add" without a name brings back what is on the list.
     local lost=""
@@ -219,16 +228,10 @@ apk_repair_interrupted() {
     files=$(_target_apk audit --system 2>/dev/null | sed -n 's/^U //p' | _newer_than "${last}")
     # X: gone. In /etc somebody may have removed it on purpose.
     files+=$'\n'$(_target_apk audit --system 2>/dev/null | sed -n 's/^X //p' | grep -v '^etc/' || true)
-    # What is in /etc is ours or the user's, and only an empty file is damage. Removed,
-    # because apk would keep it and put the right one next to it.
-    while IFS= read -r file; do
-        if [[ -n "${file}" && -f "${MOUNTPOINT}/${file}" && ! -s "${MOUNTPOINT}/${file}" ]]; then
-            rm -f "${MOUNTPOINT}/${file}"; empty+="${file}"$'\n'
-        fi
-    done <<< "$(_target_apk audit 2>/dev/null | sed -n 's/^U etc\//etc\//p' | _newer_than "${last}")"
+    # A file no package knows makes it end with an error, after it has answered for the others
     owners=$(printf '%s\n' "${files}" "${empty}" | sed '/^$/d; s|^|/|' | tr '\n' '\0' | \
-        xargs -0 apk --root "${MOUNTPOINT}" info --who-owns 2>/dev/null | \
-        sed -n 's/.* is owned by \(.*\)-[^-]*-r[0-9]*$/\1/p' | sort -u | paste -sd' ' -) || owners=""
+        { xargs -0 apk --root "${MOUNTPOINT}" info --who-owns 2>/dev/null || true; } | \
+        sed -n 's/.* is owned by \(.*\)-[^-]*-r[0-9]*$/\1/p' | sort -u | paste -sd' ' -)
 
     if [[ -n "${owners}" ]]; then
         local -a list

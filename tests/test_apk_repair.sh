@@ -33,14 +33,14 @@ _repair() {
               "audit --system") printf '%b' "${AUDIT}" ;;
               "audit ")         printf '%b' "${AUDIT_ETC}" ;;
               "info -q")        printf '%s\n' ${INSTALLED} ;;
-              "info --who-owns") for f in "${@:3}"; do echo "${f} is owned by $(basename "${f}" | tr . -)-pkg-1.2_p3-r4"; done ;;
+              "info --who-owns") local rc=0; for f in "${@:3}"; do if [[ "${f}" == */tool.d/* ]]; then rc=1; else echo "${f} is owned by $(basename "${f}" | tr . -)-pkg-1.2_p3-r4"; fi; done; return "${rc}" ;;
               *) echo "apk $* [world: $(paste -sd' ' - < "${M}/etc/apk/world")]" >> "${T}/calls" ;;
           esac
       }
       # xargs starts a program, not a function
       xargs() { local -a a=(); if [[ "$2" == apk ]]; then readarray -d '' -t a; [[ ${#a[@]} -eq 0 ]] || apk "${@:3}" "${a[@]}"; else command xargs "$@"; fi; }
       chroot_exec() { case "$1" in depmod*) echo "$1" >> "${T}/calls"; echo x > "${M}/lib/modules/6.1/modules.dep"; echo x > "${M}/lib/modules/6.1/modules.dep.bin" ;;
-                                   *lsinitramfs*|*cpio*) echo "/ext4.ko" ;; *) echo "image" >> "${T}/calls" ;; esac; }
+                                   *lsinitramfs*|*cpio*) printf "%s\n" usr/bin/sh /ext4.ko ;; *) echo "image" >> "${T}/calls" ;; esac; }
       try() { shift; "$@"; }
       touch "${M}/boot/initrd.img-6.1"
       apk_repair_interrupted ) >"${T}/out" 2>&1 || echo "CODE $?" >> "${T}/calls"
@@ -87,6 +87,12 @@ assert_eq "changed by a finished step: left alone" "" "$(_repair)"
 _fresh; _after apk_update; : > "${M}/etc/login.defs"; echo mine > "${M}/etc/hosts"; AUDIT_ETC='U etc/login.defs\nU etc/hosts\n'
 assert_eq "in /etc only an empty file is damage" "apk fix --update-cache --reinstall login-defs-pkg [world: base kernel]" "$(_repair)"
 assert_eq "…it is out of the way, and what we have written stays" "gone mine" "$([[ -e "${M}/etc/login.defs" ]] && echo there || echo gone) $(cat "${M}/etc/hosts")"
+# The scripts of a package add lines to its files: then they are not empty any more, and apk keeps them
+_fresh; mkdir -p "${M}/etc/tool.d"; : > "${M}/etc/old-empty"; touch -d '-2 minutes' "${M}/etc/old-empty"; sleep 1.1; _after apk_update; touch "${CHECKPOINT_DIR}"/*
+sleep 1.1; : > "${M}/etc/tool.d/base.files"; echo mine > "${M}/etc/tool.d/mine"; : > "${M}/usr/bin/tool"; AUDIT='U usr/bin/tool\n'
+assert_eq "a file no package knows does not hide the damaged ones" "apk fix --update-cache --reinstall tool-pkg [world: base kernel]" "$(_repair)"
+assert_eq "a package apk does not know yet: its empty file is out of the way before apk starts" "gone mine" "$([[ -e "${M}/etc/tool.d/base.files" ]] && echo there || echo gone) $(cat "${M}/etc/tool.d/mine")"
+assert_eq "…an empty one from before the last checkpoint is meant to be empty" "there" "$([[ -e "${M}/etc/old-empty" ]] && echo there || echo gone)"
 _fresh; assert_eq "no checkpoint: nothing to compare with" "" "$(_repair)"
 
 echo "=== The list of kernel modules ==="
@@ -102,7 +108,7 @@ echo "=== The image ==="
 # _image <what is in it> <built into the kernel> [driver...] — can the system start from it?
 _image() { ( _fresh; [[ "$1" == none ]] || touch "${M}/boot/initrd.img-6.1"; echo "$2" > "${M}/lib/modules/6.1/modules.builtin"; LIST="$1"
              printf '%s\n' 'kernel/fs/xfs/xfs.ko.zst:' 'kernel/fs/btrfs/btrfs.ko.zst: kernel/crypto/xor.ko.zst kernel/lib/raid6/raid6_pq.ko.zst' 'kernel/fs/btrfs/not-btrfs.ko: kernel/x/nothing.ko' > "${M}/lib/modules/6.1/modules.dep"
-             chroot_exec() { printf '%b' "${LIST}"; }; FILESYSTEM="${FS:-xfs}"; if check_initramfs "${@:3}" >/dev/null 2>&1; then echo starts; else echo no; fi ); }
+             chroot_exec() { [[ -z "${LIST}" ]] || printf '%b' "${NOSH-usr/bin/sh\n}${LIST}"; }; FILESYSTEM="${FS:-xfs}"; if check_initramfs "${@:3}" >/dev/null 2>&1; then echo starts; else echo no; fi ); }
 assert_eq "with the driver of the root filesystem" "starts" "$(_image 'lib/modules/6.1/kernel/fs/xfs/xfs.ko.zst\n' '')"
 assert_eq "without any module: said, although the tool that made it did not mind" "no" "$(_image 'usr/bin/sh\n' '')"
 assert_eq "the driver is in the kernel itself" "starts" "$(_image 'usr/bin/sh\n' 'kernel/fs/xfs/xfs.ko')"
@@ -111,6 +117,7 @@ assert_eq "encrypted, complete" "starts" "$(_image 'kernel/fs/xfs/xfs.ko\nkernel
 assert_eq "btrfs without the modules it needs: found in the image, but it cannot be loaded" "no" "$(FS=btrfs _image 'kernel/fs/btrfs/btrfs.ko.zst\n' '')"
 assert_eq "…with them, unpacked in the image" "starts" "$(FS=btrfs _image 'kernel/fs/btrfs/btrfs.ko\nkernel/crypto/xor.ko\nkernel/lib/raid6/raid6_pq.ko\n' '')"
 assert_eq "…or one of them in the kernel" "starts" "$(FS=btrfs _image 'kernel/fs/btrfs/btrfs.ko\nkernel/lib/raid6/raid6_pq.ko\n' 'kernel/crypto/xor.ko')"
+assert_eq "no shell in it: the kernel would find no init" "no" "$(NOSH="" _image 'kernel/fs/xfs/xfs.ko\n' '')"
 assert_eq "there is no image" "no" "$(_image none '')"
 assert_eq "it cannot be looked into: no false alarm" "starts" "$(_image '' '')"
 

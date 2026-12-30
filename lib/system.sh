@@ -237,6 +237,8 @@ check_initramfs() {
         [[ -f "${image}" ]] || { eerror "There is no initramfs in /boot"; return 1; }
         list=$(chroot_exec "lsinitramfs /boot/${image##*/}" 2>/dev/null) || list=""
         if [[ -z "${list}" ]]; then ewarn "${image##*/} cannot be looked into, so it is not checked"; continue; fi
+        # The kernel starts a script in there, and a script needs a shell
+        if ! grep -E '(^|/)bin/(sh|busybox)$' <<< "${list}" >/dev/null; then eerror "${image##*/} has no shell. The system would not start"; return 1; fi
         for need in "${drivers[@]}"; do
             needs=$(cat "${MOUNTPOINT}"/lib/modules/*/modules.dep 2>/dev/null | sed -n "/^[^:]*\\/${need}[.]ko[^:\\/]*:/{s/://;p;}" | \
                 tr ' ' '\n' | sed '/^$/d; s|.*/||; s|[.]ko.*||' | sort -u)

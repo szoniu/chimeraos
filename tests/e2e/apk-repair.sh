@@ -40,6 +40,8 @@ damage() {
 damaged() { apk --root /target audit --system | grep -v ' etc/' || true; }
 empty_conf() { apk --root /target audit | sed -n "s/^U etc/etc/p" | while read -r f; do if [[ ! -s "/target/${f}" ]]; then echo "${f}"; fi; done; }
 modules() { chroot /target /bin/sh -c 'for i in /boot/initrd.img-*; do lsinitramfs "$i"; done' 2>/dev/null | grep -c '[.]ko' || true; }
+# How many files the image has, and a sum of their names
+image_files() { chroot "${MOUNTPOINT}" /bin/sh -c 'for i in /boot/initrd.img-*; do lsinitramfs $i; done' 2>/dev/null | sort > /tmp/image; echo "$(md5sum < /tmp/image | cut -c1-12) of $(wc -l < /tmp/image | tr -d " ")"; }
 now() { sleep 1; touch /tmp/since; sleep 1; echo /tmp/since; }
 
 echo "=== The system up to the kernel phase ==="
@@ -51,6 +53,19 @@ cp -R /etc/ssl/certs /etc/ssl/certs.pem /target/etc/ssl/
 cp -L /etc/resolv.conf /target/etc/resolv.conf
 for c in preflight disks bootstrap chroot_setup apk_update; do checkpoint_set "${c}" >/dev/null; done
 echo "=== Cut off in the kernel phase ==="
+# First the way it was in the virtual machine, on a copy of the system: the files are there,
+# empty, and apk has not written down yet that it has installed anything
+cp -a /target /copy; mkdir /db; for d in lib/apk usr/lib/apk etc/apk; do if [[ -d "/copy/${d}" ]]; then mkdir -p "/db/${d}"; cp -a "/copy/${d}/." "/db/${d}/"; fi; done
+export MOUNTPOINT=/copy CHECKPOINT_DIR=/copy/tmp/checkpoints
+t=$(now); kernel_install >/dev/null 2>&1; good=$(image_files)
+find /copy/etc -xdev -type f | sed 's|^/copy/||' | _newer_than "${t}" | grep -v '^etc/apk/' > /tmp/victims || true
+echo "  emptied in /etc: $(wc -l < /tmp/victims)"; while read -r f; do : > "/copy/${f}"; done < /tmp/victims
+for d in lib/apk usr/lib/apk etc/apk; do if [[ -d "/db/${d}" ]]; then cp -a "/db/${d}/." "/copy/${d}/"; fi; done
+sleep 1; checkpoint_set preflight >/dev/null
+apk_repair_interrupted >/dev/null 2>&1; kernel_install >/dev/null 2>&1
+check "cut off before apk has written its database: the same files in the image" "${good}" "$(image_files)"
+check "…and no configuration of a package lies next to an incomplete one" "" "$(find /copy/etc -name '*.apk-new')"
+export MOUNTPOINT=/target CHECKPOINT_DIR=/target/tmp/checkpoints
 t=$(now)
 kernel_install >/dev/null 2>&1
 all=$(modules); echo "  modules in a good image: ${all}"
