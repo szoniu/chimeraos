@@ -74,7 +74,7 @@ data/
 
 presets/                — desktop-amd.conf, desktop-intel.conf, desktop-nvidia-open.conf
 hooks/                  — *.sh.example
-tests/                  — test_config, test_disk, test_dualboot_partition, test_infer_config, test_multiboot, test_preset_wizard, test_resume, test_progress, test_resume_flow, test_luks_container, test_gum_keys, test_bundled_gum, test_preflight, test_empty_configs, test_zram_service, test_shrink, shellcheck
+tests/                  — test_config, test_disk, test_dualboot_partition, test_infer_config, test_multiboot, test_preset_wizard, test_resume, test_progress, test_resume_flow, test_luks_container, test_gum_keys, test_bundled_gum, test_preflight, test_empty_configs, test_fstab_escapes, test_zram_service, test_shrink, shellcheck
 ```
 
 ### Kluczowe moduly
@@ -281,6 +281,7 @@ bash tests/test_gum_keys.sh        # Enter przed narysowaniem okna gum, stan ter
 bash tests/test_bundled_gum.sh     # Skąd jest uruchamiany gum: nowy katalog w każdym przebiegu, PATH bez zmian, sprzątanie, kopia w nowym systemie z archiwum
 bash tests/test_preflight.sh      # Sieć bez pinga, także po HTTPS
 bash tests/test_empty_configs.sh  # Pliki w /etc puste po odcięciu prądu, obok .apk-new
+bash tests/test_fstab_escapes.sh # Spacje i polskie litery z genfstab zapisane tak, jak czyta je mount
 bash tests/test_users.sh          # Faza kont, także uruchomiona drugi raz
 bash tests/test_apk_repair.sh       # Pusta lista i baza pakietów, uszkodzone pliki, obraz bez sterownika
 bash tests/test_efi_entry.sh        # Wpis UEFI wskazuje tę partycję, nie starą

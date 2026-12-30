@@ -100,14 +100,42 @@ generate_fstab() {
 
     # Use genfstab if available (Chimera provides this)
     if command -v genfstab &>/dev/null; then
-        try "Generating fstab with genfstab" bash -c \
-            "genfstab -U '${MOUNTPOINT}' >> '${MOUNTPOINT}/etc/fstab'"
+        try "Generating fstab with genfstab" _append_genfstab "${MOUNTPOINT}/etc/fstab"
     else
         # Manual fstab generation
         _generate_fstab_manual
     fi
 
     einfo "fstab generated"
+}
+
+# _append_genfstab <file> — Add what genfstab prints, nothing when it fails
+_append_genfstab() {
+    local printed
+    printed=$(genfstab -U "${MOUNTPOINT}") || return 1
+    _fstab_escapes <<< "${printed}" >> "$1"
+}
+
+# _fstab_escapes — Turn \xNN into what fstab knows, from stdin to stdout
+#
+# genfstab copies the output of `findmnt -r`: a space is \x20 there and, without a UTF-8
+# locale, so is every byte of "ł". In fstab only octal counts, so a subvolume with such a
+# name was not mounted. Letters go in as they are, what would break the line as \NNN.
+_fstab_escapes() {
+    local line code char
+    local LC_ALL=C     # byte by byte: half of a letter is no character in UTF-8
+    while IFS= read -r line; do
+        while [[ "${line}" =~ \\x([0-9a-fA-F]{2}) ]]; do
+            code=$(( 16#${BASH_REMATCH[1]} ))
+            if (( code <= 32 || code == 92 )); then
+                printf -v char '\\%03o' "${code}"
+            else
+                printf -v char '%b' "\\x${BASH_REMATCH[1]}"
+            fi
+            line="${line/"${BASH_REMATCH[0]}"/"${char}"}"
+        done
+        printf '%s\n' "${line}" || return 1
+    done
 }
 
 # --- crypttab ---
