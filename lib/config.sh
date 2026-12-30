@@ -84,6 +84,12 @@ _config_values_fit() (
     source "$1"
     while IFS='=' read -r name _; do
         value="${!name}"
+        # A word starting with "-" is an option to the package manager, another
+        # repository for instance
+        if [[ "${name}" =~ ^(EXTRA_PACKAGES|DESKTOP_EXTRAS)$ && " ${value}" == *[[:space:]]-* ]]; then
+            eerror "${name} must not contain options, only names"
+            bad=1; continue
+        fi
         case "${name}" in
             SWAP_SIZE_MIB|SHRINK_NEW_SIZE_MIB)
                 if [[ "${value}" =~ ^(0|[1-9][0-9]*)?$ ]]; then continue; fi
@@ -95,7 +101,7 @@ _config_values_fit() (
                 if [[ "${value}" =~ ^([A-Za-z0-9_][A-Za-z0-9_.-]*)?$ ]]; then continue; fi
                 eerror "${name} has to be one plain word" ;;
             TARGET_DISK|*_PARTITION)
-                if [[ "${value}" =~ ^(/dev/[A-Za-z0-9_./:@+=,-]+)?$ ]]; then continue; fi
+                if [[ "${value}" =~ ^(/[A-Za-z0-9_./:@+=,-]+)?$ ]]; then continue; fi
                 eerror "${name} has to be the path of a device" ;;
             BTRFS_SUBVOLUMES)     # names found on the disk may have brackets in them
                 if [[ "${value}" != *[\$\`\"\\\'[:cntrl:]]* ]]; then continue; fi
