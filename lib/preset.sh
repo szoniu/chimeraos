@@ -65,6 +65,9 @@ preset_export() {
                 echo "${var}=${!var@Q}"
             fi
         done
+        # Written last: on a full disk this line fails, and with it the whole block. The
+        # loop alone ends well when the last variable of the list is not set.
+        echo "# --- End ---"
     } > "${new}" && mv -f "${new}" "${file}" || { rm -f "${new}"; return 1; }
 
     einfo "Preset exported to ${file}"
