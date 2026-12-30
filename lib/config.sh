@@ -92,8 +92,14 @@ _config_values_fit() (
                 if [[ "${value}" =~ ^[]A-Za-z0-9./\$=,\!*_[-]*$ ]]; then continue; fi
                 eerror "${name} has to be a password hash" ;;
             UMPC_PANEL_ORIENTATION|UMPC_VIDEO_CONNECTOR|UMPC_FBCON_ROTATE|USERNAME)
-                if [[ "${value}" =~ ^[A-Za-z0-9_.-]*$ ]]; then continue; fi
+                if [[ "${value}" =~ ^([A-Za-z0-9_][A-Za-z0-9_.-]*)?$ ]]; then continue; fi
                 eerror "${name} has to be one plain word" ;;
+            TARGET_DISK|*_PARTITION)
+                if [[ "${value}" =~ ^(/dev/[A-Za-z0-9_./:@+=,-]+)?$ ]]; then continue; fi
+                eerror "${name} has to be the path of a device" ;;
+            BTRFS_SUBVOLUMES)     # names found on the disk may have brackets in them
+                if [[ "${value}" != *[\$\`\"\\\'[:cntrl:]]* ]]; then continue; fi
+                eerror "${name} must not contain quotes, \$, \`, \\ or control characters" ;;
             DETECTED_OSES_SERIALIZED|*_DEVICE_NAME|UMPC_MODEL|UMPC_VENDOR)
                 if [[ "${value}" != *[$'\n\r']* ]]; then continue; fi
                 eerror "${name} has to be a single line" ;;
@@ -126,7 +132,7 @@ config_load() {
     # Only what has passed the check is sourced, and nothing of the file is taken when
     # a single line has not: half a configuration is worse than none.
     local safe_file
-    safe_file=$(mktemp "${TMPDIR:-/tmp}/chimera-config-safe.XXXXXX")
+    safe_file=$(mktemp "${TMPDIR:-/tmp}/chimera-config-safe.XXXXXX") || return 1
     if ! _config_plain_lines "${file}" > "${safe_file}" || ! _config_values_fit "${safe_file}"; then
         rm -f "${safe_file}"
         eerror "Nothing was loaded from ${file}"
@@ -311,6 +317,18 @@ validate_config() {
         else
             rmdir "${_esp_tmp}" 2>/dev/null
         fi
+    fi
+
+    # --- Can it be read back? ---
+    # --install and --resume take the saved file only when every value fits. Found out
+    # there, it would be too late to go back to the screen where it was typed.
+    local plain line
+    if plain=$(mktemp "${TMPDIR:-/tmp}/config-check.XXXXXX"); then
+        config_dump > "${plain}" || true
+        while IFS= read -r line; do
+            if [[ "${line}" == *"[ERROR]"* ]]; then errors+=("${line#*"[ERROR] "}"); fi
+        done < <(_config_values_fit "${plain}" 2>&1 || true)
+        rm -f "${plain}"
     fi
 
     # --- Output ---

@@ -60,7 +60,7 @@ assert_eq "an unknown name is skipped, not run" "0 quiet before pl" "$(_loads "N
 
 echo "=== Text that would become a command later on ==="
 for _line in "SWAP_SIZE_MIB='a[\$(touch ${RAN})]'" "SWAP_SIZE_MIB='08'" "KEYMAP='\$(touch ${RAN})'" "TIMEZONE='\`touch ${RAN}\`'" \
-             "USERNAME='x;touch ${RAN}'" "USERNAME='x -o'" "USER_GROUPS='wheel;touch ${RAN}'" "EXTRA_PACKAGES='vim & touch ${RAN}'" \
+             "USERNAME='x;touch ${RAN}'" "USERNAME='x -o'" "USERNAME='-d'" "ROOT_PARTITION='/dev/sda1 -o bind /etc'" "ESP_PARTITION='-t'" "USER_GROUPS='wheel;touch ${RAN}'" "EXTRA_PACKAGES='vim & touch ${RAN}'" \
              "EXTRA_PACKAGES='vim | sh'" "LOCALE=\$'C\\ntouch ${RAN}'" "HOSTNAME='a b*'" "GPU_DEVICE_NAME=\$'two\\nlines'" \
              "UMPC_PANEL_ORIENTATION='right_side_up init=/bin/sh'" "SHRINK_NEW_SIZE_MIB='1+1'" \
              "USER_PASSWORD_HASH=\$'\$6\$a\$b\\nroot:\$6\$c\$d'" "ROOT_PASSWORD_HASH='a:b'"; do
@@ -79,14 +79,15 @@ while IFS='=' read -r _name _text; do
     printf '%s=%s\n' "${_name}" "${_text@Q}" > "${F}"
     assert_eq "${_name}: ${_text}" "${_text}" "$(_value "${_name}")"
 done <<'GOOD'
-BTRFS_SUBVOLUMES=@:/:@home:/home:@var-log:/var/log
+BTRFS_SUBVOLUMES=@:/:@home:/home:@backup (old) [1]:/backup
 TARGET_DISK=/dev/disk/by-id/nvme-X_1.2
 LOCALE=ca_ES.UTF-8@valencia
 TIMEZONE=America/Port-au-Prince
 DETECTED_OSES_SERIALIZED=/dev/sda1=Windows 11 (system)|/dev/sda2=Debian GNU/Linux 13
 SWAP_SIZE_MIB=4096
-USERNAME=jan.k-1
+USERNAME=jan_k-1
 USER_GROUPS=wheel, audio
+ROOT_PARTITION=/dev/mapper/cryptroot
 ROOT_PASSWORD_HASH=$6$a.b/c$d
 USER_PASSWORD_HASH=!*
 GOOD
@@ -100,6 +101,13 @@ for _text in "it's" 'a"b' 'back\slash' $'a\ttab' $'\e[2J' 'żółć $HOME `x`' "
     assert_eq "round trip: ${_text@Q}" "${_text@Q}" "$( ( GPU_DEVICE_NAME=""; config_load "${F}" >/dev/null 2>&1 || true; echo "${GPU_DEVICE_NAME@Q}" ) )"
     assert_eq "…also in the C locale" "${_text@Q}" "$( ( export LC_ALL=C; GPU_DEVICE_NAME=""; config_load "${F}" >/dev/null 2>&1 || true; unset LC_ALL; echo "${GPU_DEVICE_NAME@Q}" ) )"
 done
+
+echo "=== What the wizard cannot save so that it loads again is said on the summary ==="
+# _summary <variable> <value> — what validate_config says about it
+_summary() { ( printf -v "$1" '%s' "$2"; DRY_RUN=1 validate_config 2>/dev/null || true ) | grep -- "- $1 " || true; }
+assert_eq "a value that would be refused later" "1" "$(_summary EXTRA_PACKAGES 'vim (x)' | grep -c 'must not contain' || true)"
+assert_eq "a size typed with a zero in front" "- SWAP_SIZE_MIB has to be a number" "$(_summary SWAP_SIZE_MIB 04096)"
+assert_eq "a good one is not mentioned" "" "$(_summary EXTRA_PACKAGES 'vim htop')"
 
 echo "=== The real way in: install.sh --install, the file waits at its fixed place ==="
 printf '%s\n' "TARGET_DISK='/dev/null'" "HOSTNAME=x\$(touch ${RAN})" > "${CONFIG_FILE}"; rm -f "${RAN}"
