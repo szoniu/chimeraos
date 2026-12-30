@@ -195,6 +195,8 @@ apk_repair_interrupted() {
     [[ "${DRY_RUN:-0}" != "1" ]] || return 0
     local cp_name last="" file files empty="" owners
     for cp_name in "${CHECKPOINTS[@]}"; do
+        # Every run does this one again, so it is always the newest and says nothing
+        if [[ "${cp_name}" == "preflight" ]]; then continue; fi
         if checkpoint_reached "${cp_name}" && [[ -z "${last}" || "${CHECKPOINT_DIR}/${cp_name}" -nt "${last}" ]]; then
             last="${CHECKPOINT_DIR}/${cp_name}"
         fi

@@ -80,6 +80,8 @@ echo "=== Damaged packages ==="
 _fresh; _after bootstrap apk_update; : > "${M}/usr/bin/tool"; : > "${M}/usr/bin/other"; AUDIT='U usr/bin/tool\nX usr/bin/gone\nX etc/removed\nA usr/bin/mine\n'
 assert_eq "changed after the last checkpoint, or gone: installed again" \
     "apk fix --update-cache --reinstall gone-pkg tool-pkg [world: base kernel]" "$(_repair)"
+_fresh; _after bootstrap apk_update; : > "${M}/usr/bin/tool"; AUDIT='U usr/bin/tool\n'; sleep 1.1; checkpoint_set preflight >/dev/null
+assert_eq "the checks at the start, just done again, do not count as the last step" "apk fix --update-cache --reinstall tool-pkg [world: base kernel]" "$(_repair)"
 _fresh; : > "${M}/usr/bin/tool"; sleep 1.1; checkpoint_set apk_update >/dev/null; AUDIT='U usr/bin/tool\n'
 assert_eq "changed by a finished step: left alone" "" "$(_repair)"
 _fresh; _after apk_update; : > "${M}/etc/login.defs"; echo mine > "${M}/etc/hosts"; AUDIT_ETC='U etc/login.defs\nU etc/hosts\n'

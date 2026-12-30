@@ -57,6 +57,7 @@ all=$(modules); echo "  modules in a good image: ${all}"
 damage "${t}" "usr/lib/modules/*/modules.dep" "usr/lib/modules/*/modules.dep.bin" "usr/lib/modules/*/modules.alias" "usr/lib/modules/*/modules.alias.bin"
 # Only simulated: with an empty world it would remove the rest of the system
 check "without the repair it is broken, and apk does not mind" "0 yes" "$(apk --root /target add --simulate linux-stable initramfs-tools >/dev/null 2>&1; echo $?) $([[ -n "$(damaged)" ]] && echo yes || echo no)"
+sleep 1; checkpoint_set preflight >/dev/null    # as --resume does, before anything else
 apk_repair_interrupted >/dev/null 2>&1; kernel_install >/dev/null 2>&1
 check "every package is whole" "" "$(damaged)"
 check "no empty configuration of a package" "" "$(empty_conf)"
