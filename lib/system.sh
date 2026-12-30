@@ -408,6 +408,25 @@ system_create_users() {
 
 # --- Finalization ---
 
+# _install_gum_to_target — gum on the installed system, for dotfiles and scripts
+# (it is not in the Chimera repos)
+#
+# Always out of the archive: it used to be copied from a directory in /tmp, with
+# whatever had been planted there (chimeraos#7). Never a reason to stop the installation.
+_install_gum_to_target() {
+    local archive="${DATA_DIR:-}/gum.tar.gz" target="${MOUNTPOINT}/usr/local/bin/gum" tmp
+    [[ -f "${archive}" ]] || return 0
+    if tmp=$(mktemp -d) && \
+       tar xzf "${archive}" -C "${tmp}" --strip-components=1 "gum_${GUM_VERSION}_Linux_x86_64/gum" 2>/dev/null && \
+       mkdir -p "${target%/*}" && cp "${tmp}/gum" "${target}" && chmod 755 "${target}"; then
+        einfo "Installed gum to /usr/local/bin/gum"
+    else
+        rm -f "${target}" || true    # half of a program is worse than none
+        ewarn "gum was not installed to /usr/local/bin"
+    fi
+    if [[ -n "${tmp}" ]]; then rm -rf "${tmp}" || true; fi
+}
+
 system_finalize() {
     einfo "Finalizing system..."
 
@@ -421,23 +440,7 @@ system_finalize() {
     # Set correct date/time inside chroot if possible
     chroot_exec "hwclock --systohc" 2>/dev/null || true
 
-    # Install bundled gum binary (not in Chimera repos, needed for dotfiles/scripts)
-    # Always out of the archive: it used to be copied from a directory in /tmp, with
-    # whatever had been planted there (chimeraos#7)
-    if [[ -f "${DATA_DIR:-}/gum.tar.gz" ]]; then
-        local _gum_tmp
-        _gum_tmp=$(mktemp -d)
-        if tar xzf "${DATA_DIR}/gum.tar.gz" -C "${_gum_tmp}" 2>/dev/null; then
-            local _gum_bin
-            _gum_bin=$(find "${_gum_tmp}" -name "gum" -type f | head -1)
-            if [[ -n "${_gum_bin}" ]] && mkdir -p "${MOUNTPOINT}/usr/local/bin" && \
-               cp "${_gum_bin}" "${MOUNTPOINT}/usr/local/bin/gum" && \
-               chmod +x "${MOUNTPOINT}/usr/local/bin/gum"; then
-                einfo "Installed gum to /usr/local/bin/gum"
-            fi
-        fi
-        rm -rf "${_gum_tmp}"
-    fi
+    _install_gum_to_target
 
     # Checkpoints and the config stay for now: without them a crash here would leave a
     # finished system that the next run formats. See _execute_phase.
