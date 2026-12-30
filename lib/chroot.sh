@@ -26,7 +26,7 @@ chroot_setup() {
 
     # Bind mount pseudo-filesystems
     if ! mountpoint -q "${MOUNTPOINT}/proc" 2>/dev/null; then
-        try "Mounting /proc" mount --types proc /proc "${MOUNTPOINT}/proc"
+        try "Mounting /proc" mount -t proc /proc "${MOUNTPOINT}/proc"
     fi
     if ! mountpoint -q "${MOUNTPOINT}/sys" 2>/dev/null; then
         try "Mounting /sys" mount --rbind /sys "${MOUNTPOINT}/sys"

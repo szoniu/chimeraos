@@ -745,6 +745,17 @@ disk_execute_plan() {
 # 1 = the target was mounted by this process, so its exit trap may unmount it
 _TARGET_MOUNTED=0
 
+# _keep_mounts_here — What is mounted below the target stays out of other namespaces
+#
+# systemd shares all mounts, and every service with a namespace of its own (udev,
+# NetworkManager and some twenty more) gets a copy. The copies of /dev and /sys were
+# never taken down there, and the LUKS container stayed open after the installation
+# (void#56, seen with the installer of Slackware on a live medium of Fedora 45). Before
+# anything is mounted below.
+_keep_mounts_here() {
+    mount --make-private "${MOUNTPOINT}" 2>/dev/null || ewarn "Other programs of the live medium can keep the disk busy"
+}
+
 mount_filesystems() {
     einfo "Mounting filesystems..."
 
@@ -848,6 +859,7 @@ mount_filesystems() {
             fi
             try "Mounting btrfs root (${root_opts})" \
                 mount -o "${root_opts}" "${ROOT_PARTITION}" "${MOUNTPOINT}"
+            _keep_mounts_here
         fi
 
         # MONTOWANIE pozostałych subwoluminów leci ZAWSZE, także przy resume —
@@ -875,6 +887,7 @@ mount_filesystems() {
         fi
     elif [[ ${root_already_mounted} -eq 0 ]]; then
         try "Mounting root filesystem" mount "${ROOT_PARTITION}" "${MOUNTPOINT}"
+        _keep_mounts_here
     fi
 
     # CRITICAL: Chimera Linux requires correct permissions on root
