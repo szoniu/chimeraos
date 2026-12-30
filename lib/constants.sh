@@ -15,6 +15,8 @@ readonly INSTALLER_NAME="Chimera Linux TUI Installer"
 # The copy on the disk being installed, for --resume. A fixed name: with
 # `--config my.conf` it was saved as my.conf and --resume never found it.
 : "${CONFIG_ON_TARGET:=/tmp/chimera-installer.conf}"
+# …and the list of packages as it was at the last checkpoint, see restore_apk_world
+: "${WORLD_ON_TARGET:=/tmp/chimera-installer.world}"
 # Name of the encrypted root. Fixed: the installed system is configured with it.
 LUKS_NAME="cryptroot"
 # Where to look whether a name is taken. Tests use a directory of their own: the

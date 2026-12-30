@@ -307,7 +307,11 @@ mount_untouched() {
         1) ;;
         *) return 1 ;;    # no way to protect it
     esac
-    if [[ ${rc} -eq 0 ]]; then mount -o "${opts}${4:+,$4}" "$1" "$3" 2>/dev/null || rc=$?; fi
+    if [[ ${rc} -eq 0 ]]; then
+        mount -o "${opts}${4:+,$4}" "$1" "$3" 2>/dev/null || rc=$?
+        # Before Linux 5.9 it was called so
+        if [[ ${rc} -ne 0 && "$2" == "btrfs" ]]; then rc=0; mount -o "ro,nologreplay${4:+,$4}" "$1" "$3" 2>/dev/null || rc=$?; fi
+    fi
     if [[ ${rc} -ne 0 ]]; then _unlock_untouched "$3"; fi
     return "${rc}"
 }
@@ -331,6 +335,26 @@ journal_is_empty() {
     mount_untouched "$1" "" "$3" || return 1
     # Still open from the look before, it was not asked anything
     release_untouched "$3"
+}
+
+# fstype_on <partition> [what it is said to be] — The filesystem it has now
+# blkid of busybox knows no options and prints a whole line: that is no answer.
+fstype_on() {
+    local real
+    real=$(blkid -p -s TYPE -o value "$1" 2>/dev/null) || real=""
+    if [[ "${real}" =~ ^[A-Za-z0-9_]+$ ]]; then echo "${real}"; else echo "${2:-}"; fi
+}
+
+# journal_knows_more <partition> <fstype> — Can there be files a look without the journal
+# does not show? Then "nothing is there" is not true yet.
+journal_knows_more() {
+    local dir rc=0
+    # Whoever has mounted it has replayed the journal
+    if _device_in_use "$1"; then return 1; fi
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/journal.XXXXXX") || return 0
+    journal_is_empty "$1" "$2" "${dir}" || rc=$?
+    rmdir "${dir}" 2>/dev/null || true
+    [[ ${rc} -ne 0 ]]
 }
 
 # release_untouched <dir> — Unmount it and let the device be written to again
@@ -376,6 +400,14 @@ _device_in_use() {
     local name sys="${SYSFS_ROOT:-/sys}"
     findmnt -rn -S "$1" >/dev/null 2>&1 && return 0
     name=$(readlink -f "$1") || return 1
+    # A small live system may not have findmnt, and that is not "not mounted": a device
+    # made read-only under its user loses what they write
+    if ! command -v findmnt >/dev/null 2>&1; then
+        local dev rest
+        while read -r dev rest; do
+            if [[ "${dev}" == /dev/* && "$(readlink -f "${dev}")" == "${name}" ]]; then return 0; fi
+        done < "${PROC_MOUNTS:-/proc/mounts}"
+    fi
     name="${name##*/}"
     compgen -G "${sys}/fs/btrfs/*/devices/${name}" >/dev/null || compgen -G "${sys}/class/block/${name}/holders/*" >/dev/null
 }
@@ -389,30 +421,41 @@ checkpoint_set() {
     local name="$1" esp
     mkdir -p "${CHECKPOINT_DIR}"
     if [[ "${DRY_RUN:-0}" != "1" ]]; then
+        local world="${MOUNTPOINT}/etc/apk/world" copy="${MOUNTPOINT}${WORLD_ON_TARGET}"
+        # Not one that an earlier run has left half-written. And not at the start of a run:
+        # the list has not been looked at yet.
+        rm -f "${copy}.new"
+        if [[ "${name}" != "preflight" && -s "${world}" && "${CHECKPOINT_DIR}" == "${MOUNTPOINT}"/* ]]; then cp "${world}" "${copy}.new"; fi
         sync -f "${CHECKPOINT_DIR}" 2>/dev/null || sync
+        # Renamed when it is on the disk, so there is always a whole one
+        if [[ -s "${copy}.new" ]]; then mv -f "${copy}.new" "${copy}"; fi
         for esp in "${MOUNTPOINT}/boot/efi" "${MOUNTPOINT}/boot"; do
             if [[ -d "${esp}" ]]; then sync -f "${esp}" 2>/dev/null || true; fi
         done
     fi
     touch "${CHECKPOINT_DIR}/${name}"
+    checkpoint_settle
+    # What comes now has to have a later time, see _newer_than
+    if [[ "${DRY_RUN:-0}" != "1" && "${CHECKPOINT_DIR}" == "${MOUNTPOINT}"/* ]]; then sleep "${CHECKPOINT_PAUSE:-1}"; fi
     einfo "Checkpoint set: ${name}"
 }
 
 # checkpoint_settle — Put the checkpoints in their place on the disk, not only in the journal
 #
 # --resume looks for an interrupted installation without replaying a journal
-# (mount_untouched). Called once the `disks` phase is noted: from then on there is
-# something to find. xfs keeps what sync has written in the journal for up to half a
-# minute; freezing it puts everything in its place.
+# (mount_untouched). xfs keeps what sync has written in the journal for up to half a
+# minute; freezing it puts everything in its place. After every checkpoint: the directory
+# with them has just changed, and half a change cannot be read at all (void#57).
 checkpoint_settle() {
     [[ "${DRY_RUN:-0}" != "1" ]] || return 0
     sync -f "${CHECKPOINT_DIR}" 2>/dev/null || sync
-    # Only a mounted target: fsfreeze takes any directory and freezes what it lies on.
+    # Only the target with the checkpoints on it, not what an earlier run has left there:
+    # fsfreeze takes any directory and freezes what it lies on.
     # Ctrl+C must not come in between, everything would hang.
     # By the filesystem that is there: in the manual scheme the config can be wrong.
     local fstype
     fstype=$(findmnt -nro FSTYPE "${MOUNTPOINT}" 2>/dev/null | tail -1) || fstype=""
-    if mountpoint -q "${MOUNTPOINT}" 2>/dev/null && [[ "${fstype:-${FILESYSTEM:-}}" == "xfs" ]]; then
+    if [[ "${CHECKPOINT_DIR}" == "${MOUNTPOINT%/}"/* ]] && mountpoint -q "${MOUNTPOINT}" 2>/dev/null && [[ "${fstype:-${FILESYSTEM:-}}" == "xfs" ]]; then
         ( trap '' INT TERM HUP; if fsfreeze -f "${MOUNTPOINT}" 2>/dev/null; then fsfreeze -u "${MOUNTPOINT}"; fi ) || \
             die "Cannot thaw ${MOUNTPOINT}: fsfreeze -u ${MOUNTPOINT}"
     fi
@@ -448,7 +491,7 @@ checkpoint_drop_from() {
 # copied along with the installer, whatever their names.
 remove_config_copies() {
     local file
-    rm -f "$1${CONFIG_ON_TARGET}" "$1${CONFIG_ON_TARGET}".??????
+    rm -f "$1${CONFIG_ON_TARGET}" "$1${CONFIG_ON_TARGET}".?????? "$1${WORLD_ON_TARGET}" "$1${WORLD_ON_TARGET}.new"
     [[ -n "${CHROOT_INSTALLER_DIR:-}" && -d "$1${CHROOT_INSTALLER_DIR:-}" ]] || return 0
     while IFS= read -r file; do
         rm -f "${file}"
@@ -624,7 +667,7 @@ _infer_from_fstab() {
         # The other btrfs subvolumes
         if [[ "${fstype}" == "btrfs" && "${mpoint}" != "/" && -n "${BTRFS_SUBVOLUMES:-}" && \
               "${opts}" =~ subvol=/?([^,:]+) && "${mpoint}" == /* && "/${mpoint}/" != */../* && "${mpoint}" != *:* ]]; then
-            BTRFS_SUBVOLUMES+=":${BASH_REMATCH[1]}:${mpoint}"
+            BTRFS_SUBVOLUMES+=":${BASH_REMATCH[1]//\\040/ }:${mpoint}"
         fi
 
         # Swap detection by fstype
@@ -741,8 +784,8 @@ _infer_swap_type() {
     # Already set from fstab?
     [[ -n "${SWAP_TYPE:-}" ]] && return 0
 
-    # zram-generator config (dinit service)
-    if [[ -f "${mp}/etc/default/zram" ]] || [[ -f "${mp}/etc/dinit.d/zram" ]]; then
+    # zram-generator config (dinit service), or the service swap_setup_zram makes
+    if [[ -f "${mp}/etc/default/zram" ]] || [[ -f "${mp}/etc/dinit.d/zram" ]] || [[ -f "${mp}/etc/dinit.d/zram-swap" ]]; then
         SWAP_TYPE="zram"
         export SWAP_TYPE
         return 0
@@ -755,6 +798,8 @@ _infer_swap_type() {
         return 0
     fi
 
+    # Nothing there yet is not "none": before the swap phase it is only not known
+    checkpoint_reached "swap_setup" || return 0
     SWAP_TYPE="none"
     export SWAP_TYPE
 }
@@ -776,6 +821,7 @@ _infer_luks() {
 }
 
 # _infer_partition_scheme — Determine if auto or dual-boot
+# By the disk of the ESP. Another system on the same disk: scheme_from_neighbours.
 _infer_partition_scheme() {
     local esp_disk="" root_disk=""
 

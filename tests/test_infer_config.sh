@@ -309,6 +309,45 @@ rm -rf "${ROOTS}"
 
 # ================================================================
 echo ""
+echo "=== Test 8b: no swap in fstab ==="
+
+# Nothing about swap in the system
+clear_config_vars
+export ROOTS="$(mktemp -d)"
+export UUID_MAP="${ROOTS}/uuid_map"
+
+local_root="${ROOTS}/mnt/sda2"
+mkdir -p "${local_root}/etc"
+
+cat > "${ROOTS}/uuid_map" <<'MAP'
+aaaa-1111 /dev/sda1
+bbbb-2222 /dev/sda2
+MAP
+
+cat > "${local_root}/etc/fstab" <<'FSTAB'
+UUID=bbbb-2222  /          ext4  defaults  0 1
+UUID=aaaa-1111  /boot/efi  vfat  defaults  0 2
+FSTAB
+
+rc=0
+infer_config_from_partition "/dev/sda2" "ext4" || rc=$?
+assert_eq "SWAP_TYPE unknown: the swap phase has not run yet" "unknown" "${SWAP_TYPE:-unknown}"
+
+unset SWAP_TYPE
+mkdir -p "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/swap_setup"
+infer_config_from_partition "/dev/sda2" "ext4" || true
+assert_eq "SWAP_TYPE none (no swap after the swap phase)" "none" "${SWAP_TYPE:-}"
+rm -rf "${CHECKPOINT_DIR}"
+
+
+clear_config_vars; mkdir -p "${local_root}/etc/dinit.d"; touch "${local_root}/etc/dinit.d/zram-swap"
+infer_config_from_partition "/dev/sda2" "ext4" || true
+assert_eq "SWAP_TYPE zram, by the service this installer makes" "zram" "${SWAP_TYPE:-}"
+
+rm -rf "${ROOTS}"
+
+# ================================================================
+echo ""
 echo "=== Test 9: _partition_to_disk helper ==="
 
 assert_eq "sda2 -> sda" "/dev/sda" "$(_partition_to_disk /dev/sda2)"

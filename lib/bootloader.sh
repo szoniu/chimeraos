@@ -16,6 +16,49 @@ bootloader_install() {
     esac
 }
 
+# _efi_entries_here — Boot entries of the firmware that point to THIS ESP and are used
+# Returns 1 when that cannot be found out.
+_efi_entries_here() {
+    local partuuid entries here order line number
+    partuuid=$(blkid -s PARTUUID -o value "${ESP_PARTITION:-}" 2>/dev/null) || partuuid=""
+    # Before version 18 the paths are shown only with -v
+    entries=$(chroot_exec "efibootmgr -v" 2>/dev/null) || entries=""
+    if [[ -z "${partuuid}" || -z "${entries}" ]]; then return 1; fi
+    # On a disk with an MBR blkid says 1234abcd-01 and efibootmgr HD(1,MBR,0x1234abcd,...
+    here="${partuuid}"
+    if [[ "${partuuid}" =~ ^([0-9A-Fa-f]{8})-([0-9A-Fa-f]{2})$ ]]; then
+        here="HD($(( 16#${BASH_REMATCH[2]} )),MBR,0x${BASH_REMATCH[1]},"
+    fi
+    order=$(sed -n 's/^BootOrder: *//p' <<< "${entries}")
+    while IFS= read -r line; do
+        # Without the star it is switched off, and one that is not in the order is not tried
+        [[ "${line}" =~ ^Boot([0-9A-Fa-f]{4})\* ]] || continue
+        number="${BASH_REMATCH[1]}"
+        if [[ -n "${order}" && ",${order^^}," != *",${number^^},"* ]]; then continue; fi
+        if grep -iF "${here}" <<< "${line}" >/dev/null; then printf '%s\n' "${line}"; fi
+    done <<< "${entries}"
+}
+
+# _ensure_efi_entry — An entry of the firmware that points to THIS partition
+#
+# grub-install 2.16 looks at the path only: with an entry left by an earlier
+# installation it says "already registered" and adds nothing. That one names a
+# partition which is gone, and the new system does not start. Entries of others stay:
+# there may be a second Chimera on another disk.
+_ensure_efi_entry() {
+    if [[ "${DRY_RUN:-0}" == "1" ]]; then return 0; fi
+    local ESP_PARTITION="${ESP_PARTITION:-}"
+    local loader='\EFI\chimera\grubx64.efi' number entries
+    number=$(cat "${SYSFS:-/sys}/class/block/$(basename "$(readlink -f "${ESP_PARTITION}")")/partition" 2>/dev/null) || number=""
+    if [[ -z "${number}" ]] || ! entries=$(_efi_entries_here); then
+        ewarn "Cannot check the UEFI boot entry. If the system does not start, add ${loader} in the firmware setup."
+        return 0
+    fi
+    if grep -iF "${loader}" <<< "${entries}" >/dev/null; then return 0; fi
+    try "Adding the UEFI boot entry" \
+        chroot_exec "efibootmgr -q -c -d '$(whole_disk_of "${ESP_PARTITION}")' -p ${number} -L chimera -l '${loader}'"
+}
+
 # _install_grub — Install GRUB for x86_64 EFI
 _install_grub() {
     einfo "Installing GRUB bootloader..."
@@ -67,11 +110,13 @@ GRUBEOF"
     # Install GRUB to ESP with unique bootloader-id (avoid overwriting other OS entries)
     try "Installing GRUB to ${efi_dir}" \
         chroot_exec "grub-install --efi-directory=${efi_dir} --bootloader-id=chimera"
+    _ensure_efi_entry
 
     # Regenerate initramfs with LUKS support if needed (crypttab written in fstab phase)
     if [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then
         try "Regenerating initramfs with LUKS support" \
-            chroot_exec "update-initramfs -c -k all"
+            make_initramfs
+        try "Checking the initramfs" check_initramfs dm-crypt
     fi
 
     # Generate GRUB config
@@ -123,7 +168,8 @@ _install_systemd_boot() {
     # LUKS support: regenerate initramfs with crypttab, regenerate boot entries
     if [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then
         try "Regenerating initramfs with LUKS support" \
-            chroot_exec "update-initramfs -c -k all"
+            make_initramfs
+        try "Checking the initramfs" check_initramfs dm-crypt
         try "Regenerating boot entries with LUKS" \
             chroot_exec "gen-systemd-boot"
     fi

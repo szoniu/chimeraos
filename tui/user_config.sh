@@ -97,12 +97,11 @@ screen_user_config() {
     export USER_GROUPS
 
     # SSH
-    if dialog_yesno "SSH Server" \
-        "Enable SSH server for remote access?"; then
-        ENABLE_SSH="yes"
-    else
-        ENABLE_SSH="no"
-    fi
+    local answer=0
+    dialog_yesno "SSH Server" \
+        "Enable SSH server for remote access?" || answer=$?
+    if [[ ${answer} -gt 1 ]]; then return "${TUI_BACK}"; fi
+    if [[ ${answer} -eq 0 ]]; then ENABLE_SSH="yes"; else ENABLE_SSH="no"; fi
     export ENABLE_SSH
 
     einfo "User: ${USERNAME}, Groups: ${USER_GROUPS}, SSH: ${ENABLE_SSH}"
