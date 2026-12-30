@@ -151,6 +151,17 @@ assert_eq "…the new one is for its owner only" "-rw-------" "$(command ls -l "
 assert_eq "…and loads" "pl" "$( ( unset KEYMAP; config_load "${T}/exported.conf" >/dev/null 2>&1; echo "${KEYMAP:-}" ) )"
 assert_eq "…with nothing left beside it" "1" "$(find "${T}" -maxdepth 1 -name 'exported.conf*' | wc -l | tr -d ' ')"
 
+echo "=== A model with a command in its name goes into the notes as text ==="
+# The text of the notes is read by the shell in the chroot as well. Here it runs for real,
+# only in a directory of the test.
+source "${LIB_DIR}/umpc.sh"
+mkdir -p "${T}/root"; rm -f "${RAN}"
+chroot_exec() { if [[ "$*" == *POST-INSTALL-NOTES* ]]; then /bin/sh -c "${*//\/root/${T}/root}"; fi; }
+( UMPC_VENDOR="\`touch ${RAN}\`" UMPC_MODEL="\$(touch ${RAN})" UMPC_ALC287_QUIRK=1 UMPC_PANEL_ORIENTATION=right_side_up
+  UMPC_FBCON_ROTATE=1 UMPC_VIDEO_CONNECTOR=eDP-1; _umpc_append_summary; _umpc_write_gpd_fan_note ) >/dev/null 2>&1
+assert_eq "nothing is run" "quiet" "$([[ -e "${RAN}" ]] && echo RAN || echo quiet)"
+assert_eq "…and the notes say what the name was" "2" "$(grep -cF "\$(touch ${RAN})" "${T}/root/POST-INSTALL-NOTES.txt" || true)"
+
 echo ""
 echo "Passed: ${PASS}"
 echo "Failed: ${FAIL}"

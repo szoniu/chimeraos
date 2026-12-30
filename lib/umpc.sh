@@ -149,7 +149,7 @@ _umpc_write_gpd_fan_note() {
 
     chroot_exec "mkdir -p /root && touch /root/POST-INSTALL-NOTES.txt && chmod 0600 /root/POST-INSTALL-NOTES.txt"
 
-    chroot_exec "cat >> /root/POST-INSTALL-NOTES.txt << NOTEEOF
+    chroot_exec "cat >> /root/POST-INSTALL-NOTES.txt << 'NOTEEOF'
 
 === GPD Fan Control (${UMPC_MODEL}) ===
 
@@ -198,14 +198,14 @@ NOTEEOF"
 _umpc_append_summary() {
     chroot_exec "mkdir -p /root && touch /root/POST-INSTALL-NOTES.txt && chmod 0600 /root/POST-INSTALL-NOTES.txt"
 
-    chroot_exec "cat >> /root/POST-INSTALL-NOTES.txt << NOTEEOF
+    chroot_exec "cat >> /root/POST-INSTALL-NOTES.txt << 'NOTEEOF'
 
 === UMPC Quirks Applied (${UMPC_VENDOR} ${UMPC_MODEL}) ===
 
 NOTEEOF"
 
     if [[ -n "${UMPC_PANEL_ORIENTATION:-}" ]]; then
-        chroot_exec "cat >> /root/POST-INSTALL-NOTES.txt << NOTEEOF
+        chroot_exec "cat >> /root/POST-INSTALL-NOTES.txt << 'NOTEEOF'
 - Panel rotation: added to the kernel cmdline (GRUB: /etc/default/grub,
   systemd-boot: /etc/cmdline.d/10-umpc-rotation.conf + loader entries):
     fbcon=rotate:${UMPC_FBCON_ROTATE} video=${UMPC_VIDEO_CONNECTOR}:panel_orientation=${UMPC_PANEL_ORIENTATION}
@@ -217,7 +217,7 @@ NOTEEOF"
     fi
 
     if [[ "${UMPC_ALC287_QUIRK:-0}" == "1" ]]; then
-        chroot_exec "cat >> /root/POST-INSTALL-NOTES.txt << NOTEEOF
+        chroot_exec "cat >> /root/POST-INSTALL-NOTES.txt << 'NOTEEOF'
 - ALC287 speakers: alc287-unmute dinit service installed
   (/usr/local/sbin/alc287-unmute, runs at every boot)
   If still quiet: 'alsamixer' -> F6 select card -> unmute everything,
