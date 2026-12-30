@@ -389,7 +389,11 @@ checkpoint_set() {
     local name="$1" esp
     mkdir -p "${CHECKPOINT_DIR}"
     if [[ "${DRY_RUN:-0}" != "1" ]]; then
+        local world="${MOUNTPOINT}/etc/apk/world" copy="${MOUNTPOINT}${WORLD_ON_TARGET}"
+        if [[ -s "${world}" && "${CHECKPOINT_DIR}" == "${MOUNTPOINT}"/* ]]; then cp "${world}" "${copy}.new"; fi
         sync -f "${CHECKPOINT_DIR}" 2>/dev/null || sync
+        # Renamed when it is on the disk, so there is always a whole one
+        if [[ -s "${copy}.new" ]]; then mv -f "${copy}.new" "${copy}"; fi
         for esp in "${MOUNTPOINT}/boot/efi" "${MOUNTPOINT}/boot"; do
             if [[ -d "${esp}" ]]; then sync -f "${esp}" 2>/dev/null || true; fi
         done
@@ -448,7 +452,7 @@ checkpoint_drop_from() {
 # copied along with the installer, whatever their names.
 remove_config_copies() {
     local file
-    rm -f "$1${CONFIG_ON_TARGET}" "$1${CONFIG_ON_TARGET}".??????
+    rm -f "$1${CONFIG_ON_TARGET}" "$1${CONFIG_ON_TARGET}".?????? "$1${WORLD_ON_TARGET}" "$1${WORLD_ON_TARGET}.new"
     [[ -n "${CHROOT_INSTALLER_DIR:-}" && -d "$1${CHROOT_INSTALLER_DIR:-}" ]] || return 0
     while IFS= read -r file; do
         rm -f "${file}"

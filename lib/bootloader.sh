@@ -94,7 +94,8 @@ GRUBEOF"
     # Regenerate initramfs with LUKS support if needed (crypttab written in fstab phase)
     if [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then
         try "Regenerating initramfs with LUKS support" \
-            chroot_exec "update-initramfs -c -k all"
+            make_initramfs
+        try "Checking the initramfs" check_initramfs dm-crypt
     fi
 
     # Generate GRUB config
@@ -146,7 +147,8 @@ _install_systemd_boot() {
     # LUKS support: regenerate initramfs with crypttab, regenerate boot entries
     if [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then
         try "Regenerating initramfs with LUKS support" \
-            chroot_exec "update-initramfs -c -k all"
+            make_initramfs
+        try "Checking the initramfs" check_initramfs dm-crypt
         try "Regenerating boot entries with LUKS" \
             chroot_exec "gen-systemd-boot"
     fi

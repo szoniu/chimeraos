@@ -144,6 +144,107 @@ _restore_empty_configs() {
     done < <(find "${MOUNTPOINT}/etc" -type f -name '*.apk-new' -print0 2>/dev/null)
 }
 
+# _newer_than <file> — Of the paths on stdin, below the target, those changed since then
+# By the time of the change: apk gives files the date of their package. Two kinds of stat:
+# busybox and coreutils, or the one of BSD (Chimera).
+_newer_than() {
+    local since how=(-c "%Z %n")
+    if stat -c %Y "$1" >/dev/null 2>&1; then since=$(stat -c %Y "$1"); else since=$(stat -f %m "$1") || return 0; how=(-f "%c %N"); fi
+    ( cd "${MOUNTPOINT}" && tr '\n' '\0' | xargs -0 stat "${how[@]}" 2>/dev/null ) | \
+        awk -v since="${since}" '$1 >= since { sub(/^[0-9]+ /, ""); print }' || true
+}
+
+# _target_apk — apk working on the target, but the one of the live system: after a power
+# cut the one in there may be damaged itself
+_target_apk() { apk --root "${MOUNTPOINT}" "$@"; }
+
+# restore_apk_world — Put back the list of packages a power cut has emptied
+#
+# /etc/apk/world names the packages the system is made of. apk writes a new one and never
+# waits for the disk. With an empty one the next "apk add" removes everything that is not
+# on its command line: the whole system, and it ends with 0.
+restore_apk_world() {
+    local world="${MOUNTPOINT}/etc/apk/world" copy="${MOUNTPOINT}${WORLD_ON_TARGET}" wanted have="" line lost=""
+    # The architecture, written the same way. Without the file apk takes its own; with an
+    # empty one there is not a single package for it.
+    if [[ -e "${world%world}arch" && ! -s "${world%world}arch" ]]; then rm -f "${world%world}arch"; fi
+    have=$(cat "${world}" 2>/dev/null) || have=""
+    # An installation started by an older version has no copy
+    if [[ -s "${copy}" ]]; then wanted=$(cat "${copy}")
+    elif [[ -z "${have}" ]]; then wanted=$(_target_apk info -q 2>/dev/null) || wanted=""
+    else return 0; fi
+    while IFS= read -r line; do
+        if [[ -n "${line}" && $'\n'"${have}"$'\n' != *$'\n'"${line}"$'\n'* ]]; then lost+="${line}"$'\n'; fi
+    done <<< "${wanted}"
+    if [[ -n "${lost}" ]]; then
+        ewarn "The list of installed packages was damaged by the interruption, restoring it"
+        printf '%s\n' "${have}" "${lost}" | sed '/^$/d' | LC_ALL=C sort -u > "${world}.new"
+        mv -f "${world}.new" "${world}"
+    fi
+    [[ -s "${world}" ]] || die "/etc/apk/world of the new system is empty: apk would remove everything. Nothing was changed. To install again, run ./install.sh"
+}
+
+# apk_repair_interrupted — Make good what an interrupted phase has left behind
+#
+# Runs when an installation is entered again. Everything up to the last checkpoint is on
+# the disk, checkpoint_set waits for it. What was written later may be there by name only,
+# as an empty file. For apk such a package is installed: "apk add" ends with 0 and leaves
+# it alone. An empty list of kernel modules is the worst of them. The image made from it
+# has no driver, nobody says a word, and the finished system does not start.
+apk_repair_interrupted() {
+    [[ "${DRY_RUN:-0}" != "1" ]] || return 0
+    local cp_name last="" file files empty="" owners
+    for cp_name in "${CHECKPOINTS[@]}"; do
+        if checkpoint_reached "${cp_name}" && [[ -z "${last}" || "${CHECKPOINT_DIR}/${cp_name}" -nt "${last}" ]]; then
+            last="${CHECKPOINT_DIR}/${cp_name}"
+        fi
+    done
+    [[ -n "${last}" ]] || return 0
+
+    einfo "Checking the packages after the last finished step..."
+    restore_apk_world
+    # U: not what the package has brought. One changed before the last checkpoint is a
+    # setting of a finished step.
+    files=$(_target_apk audit --system 2>/dev/null | sed -n 's/^U //p' | _newer_than "${last}")
+    # X: gone. In /etc somebody may have removed it on purpose.
+    files+=$'\n'$(_target_apk audit --system 2>/dev/null | sed -n 's/^X //p' | grep -v '^etc/' || true)
+    # What is in /etc is ours or the user's, and only an empty file is damage. Removed,
+    # because apk would keep it and put the right one next to it.
+    while IFS= read -r file; do
+        if [[ -n "${file}" && -f "${MOUNTPOINT}/${file}" && ! -s "${MOUNTPOINT}/${file}" ]]; then
+            rm -f "${MOUNTPOINT}/${file}"; empty+="${file}"$'\n'
+        fi
+    done <<< "$(_target_apk audit 2>/dev/null | sed -n 's/^U etc\//etc\//p' | _newer_than "${last}")"
+    owners=$(printf '%s\n' "${files}" "${empty}" | sed '/^$/d; s|^|/|' | tr '\n' '\0' | \
+        xargs -0 apk --root "${MOUNTPOINT}" info --who-owns 2>/dev/null | \
+        sed -n 's/.* is owned by \(.*\)-[^-]*-r[0-9]*$/\1/p' | sort -u | paste -sd' ' -) || owners=""
+
+    if [[ -n "${owners}" ]]; then
+        local -a list
+        read -ra list <<< "${owners}"
+        ewarn "Damaged by the interruption: ${list[*]}"
+        try "Reinstalling ${#list[@]} damaged packages" _target_apk fix --update-cache --reinstall "${list[@]}"
+        _restore_empty_configs
+    fi
+    # Before that phase is done it makes the image itself
+    if checkpoint_reached "kernel" && [[ -n "${owners}" || -n "$(_damaged_module_lists)" ]]; then
+        try "Generating initramfs" make_initramfs
+        # Not before that phase: crypttab may not have been there yet
+        local -a drivers=()
+        if [[ "${LUKS_ENABLED:-no}" == "yes" ]] && checkpoint_reached "bootloader"; then drivers=("dm-crypt"); fi
+        try "Checking the initramfs" check_initramfs "${drivers[@]}"
+    fi
+}
+
+# _damaged_module_lists — Kernels whose list of modules is empty or missing
+_damaged_module_lists() {
+    local dir
+    for dir in "${MOUNTPOINT}"/lib/modules/*/kernel; do
+        dir="${dir%/kernel}"
+        if [[ -d "${dir}" && ( ! -s "${dir}/modules.dep" || ! -s "${dir}/modules.dep.bin" ) ]]; then echo "${dir##*/}"; fi
+    done
+}
+
 # apk_install — Install packages via apk inside chroot
 # Usage: apk_install "description" pkg1 pkg2 ...
 apk_install() {

@@ -212,6 +212,38 @@ _generate_fstab_manual() {
 
 # --- Kernel ---
 
+# make_initramfs — The image, from a list of kernel modules made just before
+#
+# The list can be empty after a power cut. That is no error to the tool that makes the
+# image: it leaves the modules out.
+make_initramfs() {
+    local dir
+    for dir in "${MOUNTPOINT}"/lib/modules/*/kernel; do
+        [[ -d "${dir}" ]] || continue
+        dir="${dir%/kernel}"
+        chroot_exec "depmod ${dir##*/}" || return 1
+    done
+    chroot_exec "update-initramfs -c -k all"
+}
+
+# check_initramfs [driver...] — Can the image reach the root filesystem?
+check_initramfs() {
+    [[ "${DRY_RUN:-0}" != "1" ]] || return 0
+    local image list need missing=""
+    local -a drivers=("${FILESYSTEM:-ext4}" "$@")
+    for image in "${MOUNTPOINT}"/boot/initrd.img-*; do
+        [[ -f "${image}" ]] || { eerror "There is no initramfs in /boot"; return 1; }
+        list=$(chroot_exec "lsinitramfs /boot/${image##*/}" 2>/dev/null) || list=""
+        if [[ -z "${list}" ]]; then ewarn "${image##*/} cannot be looked into, so it is not checked"; continue; fi
+        for need in "${drivers[@]}"; do
+            # In the image, or in the kernel itself
+            if grep -E "/${need}[.]ko" <<< "${list}" >/dev/null || cat "${MOUNTPOINT}"/lib/modules/*/modules.builtin 2>/dev/null | grep -E "/${need}[.]ko" >/dev/null; then continue; fi
+            missing+=" ${need}"
+        done
+        if [[ -n "${missing}" ]]; then eerror "${image##*/} has no driver for:${missing}. The system would not start"; return 1; fi
+    done
+}
+
 kernel_install() {
     local kernel_type="${KERNEL_TYPE:-lts}"
     einfo "Installing kernel: linux-${kernel_type}"
@@ -241,8 +273,8 @@ kernel_install() {
     fi
 
     # Generate initramfs
-    try "Generating initramfs" \
-        chroot_exec "update-initramfs -c -k all"
+    try "Generating initramfs" make_initramfs
+    try "Checking the initramfs" check_initramfs
 
     einfo "Kernel installed"
 }

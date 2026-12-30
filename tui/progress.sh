@@ -315,6 +315,7 @@ screen_progress() {
             if [[ "${phase_name}" == "chroot_setup" ]]; then
                 if mountpoint -q "${MOUNTPOINT}" 2>/dev/null; then
                     chroot_setup
+                    apk_repair_interrupted
                 else
                     ewarn "Filesystem not mounted at ${MOUNTPOINT} — chroot setup deferred"
                 fi
