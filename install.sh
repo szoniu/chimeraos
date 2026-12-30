@@ -67,6 +67,7 @@ cleanup() {
     local rc=$?
 
     restore_terminal
+    remove_bundled_gum
 
     # Restore stderr if it was redirected to log file (fd 4 saved by screen_progress)
     if { true >&4; } 2>/dev/null; then

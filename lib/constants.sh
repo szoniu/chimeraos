@@ -30,7 +30,6 @@ readonly SWAP_DEFAULT_SIZE_MIB=4096
 
 # Gum TUI backend
 : "${GUM_VERSION:=0.17.0}"
-: "${GUM_CACHE_DIR:=/tmp/chimera-installer-gum}"
 
 # GPT partition type GUIDs (for sfdisk)
 readonly GPT_TYPE_EFI="C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
