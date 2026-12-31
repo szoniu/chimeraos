@@ -185,8 +185,16 @@ _copy_resume_data() {
         rm -f "${CONFIG_FILE}"
         ( umask 077; cp "${root}${CONFIG_ON_TARGET}" "${CONFIG_FILE}" ) || return 1
         # TARGET_DISK comes first, so a file cut off further on still has it
-        if _is_plain_config "${CONFIG_FILE}"; then
+        # What config_load would refuse counts as damaged too: here it can still be worked out
+        local rc=1
+        if _is_plain_config "${CONFIG_FILE}"; then rc=0; config_is_safe "${CONFIG_FILE}" || rc=$?; fi
+        if [[ ${rc} -eq 0 ]]; then
             RESUME_HAS_CONFIG=1
+        elif [[ ${rc} -eq 2 ]]; then
+            # Not damaged, only not looked through. Worked out anew it would lose the hashes,
+            # and then be written over the good one.
+            rm -f "${CONFIG_FILE}"
+            return 1
         else
             ewarn "The config on the disk is damaged — working it out from the installed system"
             rm -f "${CONFIG_FILE}"
@@ -809,7 +817,7 @@ resume_keep_layout() {
             for name in "${found[@]:1}"; do
                 # The layout is written name:path:name:path, and the name goes into the
                 # options of mount
-                if [[ "${name}" == *[:,\\[:cntrl:]]* ]]; then
+                if [[ "${name}" == *[:,]* ]] || ! subvolume_fits "${name}"; then
                     dialog_msgbox "Subvolume Left Alone" \
                         "${RESUME_FOUND_PARTITION} has a subvolume '${name}'. With a name like this\nit cannot be put into the new system. Nothing happens to it." || true
                     continue

@@ -284,6 +284,13 @@ done
 _reset; _disk sda sda2:ext4:R1; _install sda2 "" 1; echo "LOCALE=\$(touch ${T}/ran)" >> "${DEV}/sda2${CONFIG_ON_TARGET}"
 assert_eq "a config with a command in it is no config" "1 /dev/sda2 no" "$(_resume) $([[ -e "${T}/ran" ]] && echo ran || echo no)"
 
+# Taken for a damaged one, it was worked out anew without the hashes of the passwords and
+# written over the good one on the disk
+_reset; _disk sda sda2:ext4:R1; _install sda2 "" 1
+assert_eq "no room in /tmp to look the config through: stop, it is not damaged" "3 " \
+    "$( mktemp() { if [[ "$*" == *config-check* ]]; then return 1; fi; command mktemp "$@"; }; _resume )"
+assert_eq "…with room it is taken" "0 /dev/sda2" "$(_resume)"
+
 echo "=== Two interrupted installations ==="
 # Choosing another disk in the wizard of --resume leaves the first one on purpose
 _two_found() { _reset; _disk sda sda2:ext4:R1; _install sda2 "" 1; _disk sdb sdb2:ext4:R2; _install sdb2 "" 1; }
@@ -513,7 +520,12 @@ assert_eq "written another way it is still the same place: asked again" "0 @:/:@
 assert_eq "out of the new system, or where the boot loader and the kernel have theirs: asked again" "0 @:/:@home:/home:@opt:/srv 7" "$(_own "" "/../srv" "/a/../../b" "/boot" "/boot/efi" "/efi/" "/dev" "/srv") $(grep -c . "${T}/said")"
 # The answer came back through stdout, and so did the window that refused the one before
 assert_eq "what the window says is not a part of the answer" "0 @:/:@home:/home:@opt:/srv" "$(WINDOW=1 _own "" "opt" "/srv")"
-assert_eq "a name the layout cannot hold is not asked about, and said" "0 @:/:@home:/home box:Subvolume Left Alone" "$(OWN="a:b" WINDOW=1 _own "" "/srv") $(grep box "${T}/said")"
+for _name in 'a:b' 'a,b' 'a"b' 'a\b'; do
+    assert_eq "a name the layout cannot hold is not asked about, and said: ${_name}" "0 @:/:@home:/home box:Subvolume Left Alone" "$(OWN="${_name}" WINDOW=1 _own "" "/srv") $(grep box "${T}/said")"
+done
+# Taken here and refused on the summary, it went round in a circle
+assert_eq "a name that is taken here is good enough for the config" "0 @:/:@home:/home:john's:/srv safe" \
+    "$(OWN="john's" _own "" "/srv") $(echo "BTRFS_SUBVOLUMES='@:/:john'\\''s:/srv'" > "${T}/subvol.conf"; config_is_safe "${T}/subvol.conf" >/dev/null 2>&1 && echo safe || echo refused)"
 assert_eq "Cancel goes back, and what is known stays" "1 @:/:@home:/home" "$(_own "@:/:@home:/home" cancel)"
 assert_eq "named on the screen, it is mounted where the user wants it" "0 @:/:@home:/home:@opt:/opt" "$(_own "@:/:@opt:/opt")"
 assert_eq "a mount point typed in wins over the default one" "0 @:/:@home:/data:@opt:/opt" "$(_own "@:/:@home:/data:@opt:/opt")"

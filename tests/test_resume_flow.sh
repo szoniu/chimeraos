@@ -92,6 +92,10 @@ assert_eq "wizard, another disk: a new installation without the old checkpoints"
 _shows='RESUME_UNREADABLE=/dev/sda7; dialog_msgbox() { echo "BOX $2"; };'
 assert_contains "a partition that cannot be mounted is named before going on" "cannot be mounted: /dev/sda7" "$(_main 0 /dev/sdb2 "${_shows}" | grep BOX)"
 assert_contains "…also when the config is worked out" "cannot be mounted: /dev/sda7" "$(_main 1 /dev/sdb2 "${_shows}" | grep BOX)"
+assert_contains "a subvolume that is left out is said there too, by its place" "will not be mounted: /srv" \
+    "$(_main 1 /dev/sdb2 "${_shows} infer_config_from_partition() { SUBVOLUMES_LEFT_ALONE=' /srv'; ROOT_PARTITION=/dev/sdb2 ESP_PARTITION=/dev/sdb1 TARGET_DISK=/dev/sdb; };" | grep BOX)"
+assert_contains "…also before the wizard" "will not be mounted: /srv" \
+    "$(_main 1 /dev/sdb2 "${_shows} infer_config_from_partition() { SUBVOLUMES_LEFT_ALONE=' /srv'; return 1; };" | grep BOX)"
 assert_contains "…or filled in with the wizard" "cannot be mounted: /dev/sda7" "$(INFER_FAILS=1 _main 1 /dev/sdb2 "${_shows}" | grep BOX)"
 # The config is lost and Windows is on the same disk, next to the root. The auto scheme
 # would have erased it, so this is a dual-boot; without that GRUB does not look for it.

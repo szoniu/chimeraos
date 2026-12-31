@@ -319,6 +319,7 @@ main() {
             run_configuration_wizard
             ;;
         install)
+            if [[ ${CONFIG_GIVEN} -eq 0 ]]; then require_own_config; fi
             config_load "${CONFIG_FILE}"
             init_dialog
             screen_progress
@@ -360,6 +361,9 @@ main() {
 
                     local infer_rc=0
                     infer_config_from_partition "${RESUME_FOUND_PARTITION}" "${RESUME_FOUND_FSTYPE}" || infer_rc=$?
+                    if [[ -n "${SUBVOLUMES_LEFT_ALONE:-}" ]]; then
+                        not_looked_into+="\n\nThe name or the place of a subvolume cannot be written down. Nothing happens to it,\nbut it will not be mounted:${SUBVOLUMES_LEFT_ALONE}"
+                    fi
 
                     if [[ ${infer_rc} -eq 0 ]]; then
                         SWAP_TYPE="${SWAP_TYPE:-zram}"   # not known: what the wizard offers first

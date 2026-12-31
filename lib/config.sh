@@ -36,6 +36,145 @@ config_save() {
     einfo "Configuration saved to ${file}"
 }
 
+# _config_plain_lines <file> — Its assignments to known variables, safe to source
+#
+# The file can be somebody else's preset and the installer runs as root, so the value
+# must be text and nothing else: what config_save writes ('…' and $'…'), "…" with
+# nothing to expand in it, or a plain word. Checking the name alone let
+# HOSTNAME="$(command)" through (void#40). Returns 1 when any line is not like that, 2 when
+# they could not be written.
+#
+# Blank means space and tab here, not [[:space:]]: to bash a CR is part of the word, so
+# after it "#" starts no comment. Comments are not passed on at all.
+_config_plain_lines() {
+    local file="$1" line name text bad=0 line_num=0
+    local q="'" value assignment
+    value="([[:alnum:]_@%+=:,./^-]|\\\\${q}|${q}[^${q}]*${q}|[\$]${q}([^${q}\\\\]|\\\\.)*${q}|\"[^\"\$\`\\\\]*\")*"
+    assignment="^[ "$'\t'"]*(export[ "$'\t'"]+)?([A-Z_][A-Z0-9_]*)=(${value})([ "$'\t'"]+#.*)?[ "$'\t'"]*\$"
+
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        (( line_num++ )) || true
+        line="${line%$'\r'}"     # a file saved on Windows
+        if [[ "${line}" =~ ^[[:space:]]*(#|$) ]]; then continue; fi
+
+        name="${line#"${line%%[![:space:]]*}"}"
+        if [[ "${name}" =~ ^export[[:space:]]+(.*)$ ]]; then name="${BASH_REMATCH[1]}"; fi
+        name="${name%%[!A-Za-z0-9_]*}"
+        if [[ " ${CONFIG_VARS[*]} " != *" ${name} "* ]]; then
+            ewarn "Unknown variable at line ${line_num}: ${name} (skipping)"
+        elif [[ "${line}" =~ ${assignment} ]]; then
+            name="${BASH_REMATCH[2]}" text="${BASH_REMATCH[3]}"
+            # Older versions saved these with the quotes whiptail puts around every item.
+            # Taken out only of one '…': anywhere else they are what holds the value together.
+            if [[ "${name}" =~ ^(EXTRA_PACKAGES|DESKTOP_EXTRAS)$ && "${text}" == "${q}"*"${q}" && "${text//[^${q}]/}" == "${q}${q}" ]]; then
+                text="${text//\"/}"
+            fi
+            # A line that is missing is a setting nobody would miss before it is too late
+            if ! printf '%s=%s\n' "${name}" "${text}"; then
+                eerror "Cannot write to ${TMPDIR:-/tmp}, is it full?"
+                return 2
+            fi
+        else
+            eerror "Line ${line_num} of ${file}: the value of ${name} is not plain text. Write it on one line, in single quotes, without \$( ) and variables"
+            bad=1
+        fi
+    done < "${file}"
+    return "${bad}"
+}
+
+# subvolume_fits <name, or a whole layout> — Can it be mounted and written down?
+#
+# It goes into the options of mount and into fstab, never into a shell. A double quote
+# starts a quoted part there, and a backslash an escape.
+subvolume_fits() {
+    [[ "$1" != *[\"\\[:cntrl:]]* ]]
+}
+
+# _config_values_fit <plain lines> — Do the values stay text where they are used?
+#
+# Sizes are compared as numbers, and bash works those out, a command in an index
+# included. A hash goes to chpasswd as "user:hash", where a second line would set the
+# password of root. The rest is put into commands for the shell of the new system. So:
+# digits, one plain word, or nothing a shell would act on. Free text (names of systems
+# and devices) only has to stay on its line.
+_config_values_fit() (
+    bad=0
+    # shellcheck disable=SC1090  # assignments of plain text only, and in a subshell
+    source "$1"
+    while IFS='=' read -r name _; do
+        value="${!name}"
+        # A word starting with "-" is an option to the package manager, another
+        # repository for instance
+        if [[ "${name}" =~ ^(EXTRA_PACKAGES|DESKTOP_EXTRAS)$ && " ${value}" == *[[:space:]]-* ]]; then
+            eerror "${name} must not contain options, only names"
+            bad=1; continue
+        fi
+        case "${name}" in
+            SWAP_SIZE_MIB|SHRINK_NEW_SIZE_MIB)
+                if [[ "${value}" =~ ^(0|[1-9][0-9]*)?$ ]]; then continue; fi
+                eerror "${name} has to be a number" ;;
+            *_PASSWORD_HASH)
+                if [[ "${value}" =~ ^[]A-Za-z0-9./\$=,\!*_[-]*$ ]]; then continue; fi
+                eerror "${name} has to be a password hash" ;;
+            UMPC_PANEL_ORIENTATION|UMPC_VIDEO_CONNECTOR|UMPC_FBCON_ROTATE|USERNAME)
+                if [[ "${value}" =~ ^([A-Za-z0-9_][A-Za-z0-9_.-]*)?$ ]]; then continue; fi
+                eerror "${name} has to be one plain word" ;;
+            TARGET_DISK|*_PARTITION)
+                if [[ "${value}" =~ ^(/[A-Za-z0-9_./:@+=,-]+)?$ ]]; then continue; fi
+                eerror "${name} has to be the path of a device" ;;
+            BTRFS_SUBVOLUMES)     # names found on the disk may have brackets in them
+                if subvolume_fits "${value}"; then continue; fi
+                eerror "${name} must not contain double quotes, \\ or control characters" ;;
+            DETECTED_OSES_SERIALIZED|*_DEVICE_NAME|UMPC_MODEL|UMPC_VENDOR)
+                if [[ "${value}" != *[$'\n\r']* ]]; then continue; fi
+                eerror "${name} has to be a single line" ;;
+            *)  if [[ "${value}" != *[][\$\`\"\\\'\;\&\|\<\>\(\)\{\}*?#[:cntrl:]]* ]]; then continue; fi
+                eerror "${name} must not contain quotes, brackets, control characters or any of \$ \` \\ ; & | < > * ? #" ;;
+        esac
+        bad=1
+    done < "$1"
+    exit "${bad}"
+)
+
+# config_is_safe <file> — Would config_load take it?
+#
+# Returns 2 when there was no room to look it through: that says nothing about the file.
+config_is_safe() {
+    local plain rc=0
+    plain=$(mktemp "${TMPDIR:-/tmp}/config-check.XXXXXX") || return 2
+    _config_plain_lines "$1" > "${plain}" || rc=$?
+    if [[ ${rc} -eq 0 ]]; then _config_values_fit "${plain}" || rc=1; fi
+    rm -f "${plain}"
+    return "${rc}"
+}
+
+# config_is_ours <file> — Was it put there by root, or by whoever runs this?
+#
+# The file of a fixed name in /tmp can be anybody's, and plain values are enough for harm:
+# another disk, the hash of somebody else's password. sudo and doas say who has asked, so
+# --configure as a user and then "sudo ./install.sh --install" works. ls, because every
+# system has its own stat.
+config_is_ours() {
+    local mode owner asked="${SUDO_UID:-}"
+    [[ -f "$1" && ! -L "$1" ]] || return 1
+    read -r mode _ owner _ <<< "$(command ls -ldn "$1" 2>/dev/null)" || return 1
+    if [[ "${mode:5:1}" == "w" || "${mode:8:1}" == "w" ]]; then return 1; fi     # others can write to it
+    if [[ -z "${asked}" && -n "${DOAS_USER:-}" ]]; then asked=$(id -u "${DOAS_USER}" 2>/dev/null) || asked=""; fi
+    [[ "${owner}" == "0" || "${owner}" == "${EUID}" ]] || [[ "${EUID}" == "0" && -n "${asked}" && "${owner}" == "${asked}" ]]
+}
+
+# require_own_config — Stop at a config nobody has named and somebody else has written
+#
+# At one that is not there, too: somebody could put it there before it is read. Once it is
+# ours, nobody else can replace it: /tmp is sticky.
+require_own_config() {
+    if config_is_ours "${CONFIG_FILE}"; then return 0; fi
+    if [[ ! -e "${CONFIG_FILE}" && ! -L "${CONFIG_FILE}" ]]; then
+        die "Configuration file not found: ${CONFIG_FILE}. Make one with ./install.sh --configure, or name yours: --config FILE"
+    fi
+    die "${CONFIG_FILE} was not written by root or by you, or others can change it. Nothing was changed. If it is the one you want, look into it and name it: ./install.sh --install --config ${CONFIG_FILE}"
+}
+
 # config_load — Load configuration from file
 config_load() {
     local file="${1:-${CONFIG_FILE}}"
@@ -45,41 +184,15 @@ config_load() {
         return 1
     fi
 
-    # Build a filtered file with only known CONFIG_VARS assignments
+    # Only what has passed the check is sourced, and nothing of the file is taken when
+    # a single line has not: half a configuration is worse than none.
     local safe_file
-    safe_file=$(mktemp "${TMPDIR:-/tmp}/chimera-config-safe.XXXXXX")
-
-    local line_num=0
-    while IFS= read -r line; do
-        (( line_num++ )) || true
-        # Pass through comments and empty lines
-        if [[ "${line}" =~ ^[[:space:]]*# ]] || [[ "${line}" =~ ^[[:space:]]*$ ]] || [[ "${line}" =~ ^#! ]]; then
-            echo "${line}" >> "${safe_file}"
-            continue
-        fi
-
-        # Must be a known variable assignment
-        local var_name
-        var_name="${line%%=*}"
-        var_name="${var_name%%[[:space:]]*}"
-
-        local found=0
-        local known_var
-        for known_var in "${CONFIG_VARS[@]}"; do
-            if [[ "${var_name}" == "${known_var}" ]]; then
-                found=1
-                break
-            fi
-        done
-
-        if [[ ${found} -eq 0 ]]; then
-            ewarn "Unknown variable at line ${line_num}: ${var_name} (skipping)"
-            continue
-        fi
-        echo "${line}" >> "${safe_file}"
-    done < "${file}"
-
-    # Source the filtered file (only known variables)
+    safe_file=$(mktemp "${TMPDIR:-/tmp}/chimera-config-safe.XXXXXX") || return 1
+    if ! _config_plain_lines "${file}" > "${safe_file}" || ! _config_values_fit "${safe_file}"; then
+        rm -f "${safe_file}"
+        eerror "Nothing was loaded from ${file}"
+        return 1
+    fi
     # shellcheck disable=SC1090
     source "${safe_file}"
     rm -f "${safe_file}"
@@ -259,6 +372,18 @@ validate_config() {
         else
             rmdir "${_esp_tmp}" 2>/dev/null
         fi
+    fi
+
+    # --- Can it be read back? ---
+    # --install and --resume take the saved file only when every value fits. Found out
+    # there, it would be too late to go back to the screen where it was typed.
+    local plain line
+    if plain=$(mktemp "${TMPDIR:-/tmp}/config-check.XXXXXX"); then
+        config_dump > "${plain}" || true
+        while IFS= read -r line; do
+            if [[ "${line}" == *"[ERROR]"* ]]; then errors+=("${line#*"[ERROR] "}"); fi
+        done < <(_config_values_fit "${plain}" 2>&1 || true)
+        rm -f "${plain}"
     fi
 
     # --- Output ---

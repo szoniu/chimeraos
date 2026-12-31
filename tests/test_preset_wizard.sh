@@ -238,14 +238,17 @@ układ=[@:/]" "$(_btrfs_mounts 1)"
 # nieustawiony config_load uzupełniłby domyślnym.
 _inferred() {
     (
-        unset BTRFS_SUBVOLUMES
+        unset BTRFS_SUBVOLUMES; SUBVOLUMES_LEFT_ALONE=""
         mkdir -p "${TEST_TMPDIR}/inst/etc"
         echo "/dev/fake2  /  btrfs  $1  0 1" > "${TEST_TMPDIR}/inst/etc/fstab"
         _infer_from_fstab "${TEST_TMPDIR}/inst" >/dev/null 2>&1 || true
-        echo "[${BTRFS_SUBVOLUMES-unset}]"
+        echo "[${BTRFS_SUBVOLUMES-unset}]${SUBVOLUMES_LEFT_ALONE}"
     )
 }
 assert_eq "wznowienie, fstab bez subvol=: układ jawnie pusty" "[]" "$(_inferred noatime)"
+# Nazwa albo miejsce, którego układ nie przyjmie, wracałoby do kreatora przy każdym wejściu na ekran
+assert_eq "wznowienie, w fstab nazwa albo miejsce nie do zapisania: pominięte, reszta zostaje" "[@:/:my data:/opt] /srv /my place" \
+    "$(_inferred $'subvol=@ 0 1\n/dev/fake2 /srv btrfs subvol=/a\\134b 0 2\n/dev/fake2 /my\\040place btrfs subvol=/ok 0 2\n/dev/fake2 /opt btrfs subvol=/my\\040data')"
 
 # Drugi przebieg w tej samej sesji: root jest już zamontowany, a plik
 # konfiguracji kreatora nadal mówi o pustym układzie.
