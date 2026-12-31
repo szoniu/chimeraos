@@ -74,7 +74,7 @@ data/
 
 presets/                — desktop-amd.conf, desktop-intel.conf, desktop-nvidia-open.conf
 hooks/                  — *.sh.example
-tests/                  — test_config, test_disk, test_dualboot_partition, test_infer_config, test_multiboot, test_preset_wizard, test_resume, test_progress, test_resume_flow, test_luks_container, test_gum_keys, test_bundled_gum, test_preflight, test_empty_configs, test_fstab_escapes, test_zram_service, test_shrink, shellcheck
+tests/                  — test_config, test_disk, test_dualboot_partition, test_infer_config, test_multiboot, test_preset_wizard, test_resume, test_progress, test_resume_flow, test_luks_container, test_gum_keys, test_bundled_gum, test_preflight, test_empty_configs, test_zram_service, test_shrink, shellcheck
 ```
 
 ### Kluczowe moduly
