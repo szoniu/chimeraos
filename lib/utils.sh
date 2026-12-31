@@ -273,7 +273,10 @@ has_terminal() { { : < /dev/tty; } 2>/dev/null; }
 has_network() {
     ping -c 1 -W 3 chimera-linux.org &>/dev/null && return 0
     ping -c 1 -W 3 google.com &>/dev/null && return 0
-    timeout 8 bash -c 'exec 3<>/dev/tcp/repo.chimera-linux.org/443' &>/dev/null
+    timeout 8 bash -c 'exec 3<>/dev/tcp/repo.chimera-linux.org/443' &>/dev/null && return 0
+    # With a proxy as the only way out neither gets through, and what downloads does
+    [[ -n "${https_proxy:-${HTTPS_PROXY:-}}" ]] || return 1
+    repository_answers
 }
 
 # repository_answers — The repository itself, not a page to log in to the network
