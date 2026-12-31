@@ -86,6 +86,7 @@ BTRFS_SUBVOLUMES=@:/:@home:/home:@backup (old) [1]:/backup
 BTRFS_SUBVOLUMES=@:/:john's $1 `x`:/srv
 TARGET_DISK=/dev/disk/by-id/nvme-X_1.2
 LOCALE=ca_ES.UTF-8@valencia
+TIMEZONE=America/New York
 TIMEZONE=America/Port-au-Prince
 DETECTED_OSES_SERIALIZED=/dev/sda1=Windows 11 (system)|/dev/sda2=Debian GNU/Linux 13
 SWAP_SIZE_MIB=4096
