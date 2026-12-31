@@ -201,6 +201,9 @@ echo "=== Konto: grupy z presetu przechodzą przez ekran ==="
 USERNAME="maciej" USER_GROUPS="wheel,kvm"
 screen_user_config >/dev/null 2>&1
 assert_eq "grupy z presetu" "wheel,kvm" "${USER_GROUPS}"
+assert_eq "…także te, których nie ma na liście" "wheel,seat,dialout" "$(USER_GROUPS=wheel,seat,dialout; screen_user_config >/dev/null 2>&1; echo "${USER_GROUPS}")"
+_ssh() { ( if [[ -n "$1" ]]; then ENABLE_SSH="$1"; else unset ENABLE_SSH; fi; dialog_yesno() { [[ "${3:-}" != defaultno ]]; }; screen_user_config >/dev/null 2>&1; echo "${ENABLE_SSH}" ); }
+assert_eq "sam Enter: preset bez SSH zostaje bez SSH, z SSH z SSH, bez presetu jak dotąd" "no yes yes" "$(_ssh no) $(_ssh yes) $(_ssh "")"
 unset USER_GROUPS
 screen_user_config >/dev/null 2>&1
 assert_eq "bez presetu: domyślne grupy" "wheel,audio,video,input,plugdev" "${USER_GROUPS}"
