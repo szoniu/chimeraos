@@ -128,6 +128,7 @@ doas apk add pakiet
 ./install.sh --resume
 
 # Dry-run — przechodzi caly flow BEZ dotykania dyskow
+# (jako jedyny, poza --help, dziala obok trwajacej instalacji; log: /tmp/chimera-installer-dry-run.log)
 ./install.sh --dry-run
 
 # Z presetu (np. dla kolegi z AMD)
