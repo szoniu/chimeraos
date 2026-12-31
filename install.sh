@@ -277,11 +277,16 @@ run_configuration_wizard() {
 run_post_install() {
     einfo "=== Post-installation ==="
 
+    # Both before unmounting: the list lies on the disk of the new system
+    local left_out
+    left_out=$(left_out_note)
+    skipped_steps_report || true
+
     chroot_teardown
     unmount_filesystems
 
     dialog_msgbox "Installation Complete" \
-        "Chimera Linux has been successfully installed!\n\n\
+        "Chimera Linux has been successfully installed!${left_out}\n\n\
 You can now reboot into your new system.\n\n\
 Remember to remove the installation media.\n\n\
 Log file saved to: ${LOG_FILE}"

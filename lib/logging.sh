@@ -22,7 +22,9 @@ _log() {
 
     # Log to stderr (with colors if terminal)
     if [[ -t 2 ]]; then
-        echo -e "${color}[${level}]${RESET} ${msg}" >&2
+        # Of the message only \n means something. echo -e also turned the \x1b in the model of a disk,
+        # as lsblk writes it, into an escape that could clear the screen.
+        printf '%b[%s]%b %s\n' "${color}" "${level}" "${RESET}" "${msg//\\n/$'\n'}" >&2
     else
         echo "[${level}] ${msg}" >&2
     fi
@@ -120,6 +122,20 @@ skipped_step_record() {
     : "${SKIPPED_LOG:=/tmp/chimera-installer-skipped.log}"
     mkdir -p "$(dirname "${SKIPPED_LOG}")" 2>/dev/null || true
     printf '%s\n' "${desc}" >> "${SKIPPED_LOG}" 2>/dev/null || true
+}
+
+# left_out_note — The same for the last window. The lines skipped_steps_report prints are gone
+# from the screen by then.
+left_out_note() {
+    local f="${SKIPPED_LOG:-/tmp/chimera-installer-skipped.log}" line
+    [[ -s "${f}" ]] || return 0
+    printf '%s' "\n\nLEFT OUT, so not everything you have chosen is there:"
+    while IFS= read -r line; do
+        # Some lines have the time in front and the command behind
+        if [[ "${line}" == *$'\t'* ]]; then line="${line#*$'\t'}"; line="${line%%$'\t'*}"; fi
+        if [[ -n "${line}" ]]; then printf '%s' "\n  - ${line//\\/\\\\}"; fi
+    done < "${f}"
+    printf '%s' "\nThis list is in /var/log/${f##*/}"
 }
 
 # skipped_steps_report — wypisz pominięte kroki. Zwraca 1, gdy coś pominięto,

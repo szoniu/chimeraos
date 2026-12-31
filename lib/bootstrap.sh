@@ -98,7 +98,7 @@ bootstrap_install() {
     # chimera-bootstrap installs base-full by default
     # -l flag = local (from live ISO, offline)
     # without -l = network install (downloads latest)
-    if has_network; then
+    if has_network && repository_answers; then
         try "Bootstrap Chimera Linux (network)" \
             chimera-bootstrap "${force[@]}" "${MOUNTPOINT}"
     else

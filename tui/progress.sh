@@ -390,9 +390,7 @@ _execute_phase() {
     local phase_desc="$2"
 
     einfo "=== Phase: ${phase_desc} ==="
-    # Nothing is partitioned on a disk that is kept, and what a hook does to get one ready
-    # for that would be done to the installation on it
-    if [[ "${phase_name}" != "disks" || "${_KEEP_DISK}" != "1" ]]; then maybe_exec "before_${phase_name}"; fi
+    if [[ "${phase_name}" != "disks" ]]; then maybe_exec "before_${phase_name}"; fi   # that one below
 
     case "${phase_name}" in
         preflight)
@@ -406,6 +404,9 @@ _execute_phase() {
                 # After preflight: only now are all the tools for looking there
                 _refuse_used_root
                 _confirm_over_finished
+                # Not before somebody has agreed to losing what is on the disk, and never on one that is
+                # kept: what a hook does to get a disk ready would be done to the installation on it
+                maybe_exec 'before_disks'
                 disk_execute_plan
             fi
             mount_filesystems

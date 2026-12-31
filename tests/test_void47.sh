@@ -25,6 +25,23 @@ assert_eq "…and is seen" "1" "$(_box 'sda1 "\x1b[2JOK"' | grep -c 'x1b\[2JOK' 
 assert_eq "lines are lines" "one||two" "$(_box 'one\n\ntwo' | sed -n '/^one/,/^two/p' | paste -sd'|' -)"
 assert_eq "Polish letters are letters" "1" "$(_box 'Zażółć gęślą' | grep -c 'Zażółć gęślą' || true)"
 
+# The scan says every disk in the log as well, with the model the device gives itself
+_said() { python3 - "$@" <<'PTY'
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0: os.execvp("bash", ["bash", "-c", 'for m in constants logging; do source "${LIB_DIR}/${m}.sh"; done; einfo "$1"; einfo "one\\ntwo"', "_", sys.argv[1]])
+out = b""
+try:
+    while True:
+        b = os.read(fd, 4096)
+        if not b: break
+        out += b
+except OSError: pass
+print(out.count(b"\x1b[2J"), out.count(b"x1b[2JOK"), out.count(b"one\r\ntwo"))
+PTY
+}
+assert_eq "nor in a message: text, and lines are lines" "0 1 1" "$(_said 'Disk: sda X\x1b[2JOK')"
+
 echo "=== The terminal goes away while a question waits ==="
 # setsid takes it away, reading /dev/tty then fails at once. A list was asked for ever, and a
 # text field took its default for the answer.
@@ -50,6 +67,14 @@ assert_eq "…asked with a time limit, and not over HTTPS: the clock is set late
     "$([[ "$(cat "${T}/asked")" == [0-9]*" bash "*/dev/tcp/repo.chimera-linux.org/443* && "$(cat "${T}/asked")" != *CURL* ]] && echo yes || echo no)"
 assert_eq "nothing works" 1 "$(_net 1 1)"
 
+# A page to log in to the network takes any connection. chimera-bootstrap then asked a server it
+# could not reach, on an empty disk, though the live medium has everything it needs
+source "${LIB_DIR}/bootstrap.sh"
+_boot() { ( MOUNTPOINT="${T}/empty"; mkdir -p "${MOUNTPOINT}"; has_network() { return 0; }; fetch() { return "$FETCH"; }; FETCH="$1"; try() { shift; echo "$*"; }
+            chimera-bootstrap() { :; }; _bootstrap_unstash() { :; }; bootstrap_install 2>/dev/null | sed "s|${T}||" ); }
+assert_eq "the repository answers: from the network" "chimera-bootstrap /empty" "$(_boot 0)"
+assert_eq "something else answers: from the live medium" "chimera-bootstrap -l /empty" "$(_boot 1)"
+
 echo "=== An EFI partition that cannot be written ==="
 # _esp_sync <what sync says about the ESP, nothing = fine> [phase] — said, noted for the end, checkpoints
 _esp_sync() {
@@ -57,24 +82,39 @@ _esp_sync() {
         w=$(mktemp -d "${T}/esp.XXXXXX"); MOUNTPOINT="${w}/mnt" CHECKPOINT_DIR="${w}/cp" SKIPPED_LOG="${w}/skipped"; mkdir -p "${w}/mnt/boot/efi"; said="$1"
         fsfreeze() { :; }; findmnt() { :; }; mountpoint() { return 1; }
         sync() { if [[ "${*: -1}" == "${MOUNTPOINT}/boot/efi" && -n "${said}" ]]; then echo "${said}" >&2; return 1; fi; }
-        out=$(checkpoint_set "${2:-bootloader}" 2>&1)
-        echo "$(grep -c 'could not be written' <<< "${out}" || true) $(grep -c 'EFI partition' "${SKIPPED_LOG}" 2>/dev/null || true) $(command ls "${CHECKPOINT_DIR}")"
+        stop=""; out=$(checkpoint_set "${2:-bootloader}" 2>&1) || stop="STOP "
+        echo "${stop}$(grep -c 'could not be written' <<< "${out}" || true) $(grep -c . "${SKIPPED_LOG}" 2>/dev/null || true) $(command ls "${CHECKPOINT_DIR}")"
     )
 }
-assert_eq "an error of the device: said at once and at the end, and --resume repeats the phase" "1 1 " "$(_esp_sync "sync: error syncing '/boot/efi': Input/output error")"
-assert_eq "…a phase that writes nothing there is done all the same" "1 1 users" "$(_esp_sync "sync: error syncing '/boot/efi': Input/output error" users)"
+# Going on ended with a system that does not start and with `finalize`, after which --resume
+# does nothing. So nothing is noted for the end either: the phase is repeated.
+assert_eq "an error of the device: the run stops there, and --resume repeats the phase" "STOP 1  " "$(_esp_sync "sync: error syncing '/boot/efi': Input/output error")"
+assert_eq "…as musl says it" "STOP 1  " "$(_esp_sync "sync: syncfs: I/O error")"
+assert_eq "…whichever phase it was: a kernel lies there too, with systemd-boot" "STOP 1  " "$(_esp_sync "sync: error syncing '/boot/efi': Input/output error" users)"
 assert_eq "a sync that knows no -f is no error" "0  bootloader" "$(_esp_sync "sync: unrecognized option: f")"
 assert_eq "nothing wrong: nothing said" "0  bootloader" "$(_esp_sync "")"
 
-echo "=== The root was mounted before the installer started ==="
-# Twenty services of a live medium with systemd get copies of its mounts and keep the disk busy
-_mounted() {
-    ( mkdir -p "${T}/mnt"; mountpoint() { [[ "${*: -1}" == "${MOUNTPOINT}"* ]]; }; findmnt() { echo /dev/x2; }; same_device() { return 0; }; only_for_root() { return 0; }
-      mount() { echo "$*" >> "${T}/mounts"; }; blkid() { echo ext4; }; btrfs() { :; }; umount() { :; }; swapon() { :; }; lsblk() { :; }
-      : > "${T}/mounts"; ROOT_PARTITION=/dev/x2 ESP_PARTITION=/dev/x1 FILESYSTEM=ext4 BTRFS_SUBVOLUMES="" SWAP_TYPE=none ENCRYPTION=none LUKS_ENABLED=no PARTITION_SCHEME=auto
-      mount_filesystems >/dev/null 2>&1 || true; grep -m1 'private' "${T}/mounts" | sed "s|${T}||" )
+echo "=== What was left out is said at the end ==="
+# It was written down, and nobody ever read it: the last window spoke of a success
+_end() {
+    ( eval "$(sed -n '/^run_post_install()/,/^}/p' "${SCRIPT_DIR}/install.sh")"; chroot_teardown() { :; }; unmount_filesystems() { : > "${SKIPPED_LOG}"; }
+      printf '%b' "$1" > "${SKIPPED_LOG}"; dialog_msgbox() { echo "BOX $2"; }; dialog_yesno() { return 1; }; run_post_install 2>/dev/null )
 }
-assert_eq "it is kept out of other namespaces, with what is below it" "--make-rprivate /mnt" "$(_mounted || true)"
+assert_eq "in the last window, before the question about rebooting" "1" "$(_end 'Installing the printer\n' | grep 'BOX' | grep -c 'LEFT OUT.*Installing the printer' || true)"
+assert_eq "nothing left out: nothing said" "0" "$(_end '' | grep -c 'LEFT OUT' || true)"
+
+echo "=== The root was mounted before the installer started ==="
+# Twenty services of a live medium with systemd get copies of its mounts and keep the disk busy.
+# Cut off with the ESP mounted, they would keep that copy for ever: measured with two namespaces
+_mounted() {
+    ( mkdir -p "${T}/mnt"; gone=""; mountpoint() { [[ "${*: -1}" == "${MOUNTPOINT}"* && "${*: -1}" != "${gone}" ]]; }; same_device() { return 0; }; only_for_root() { return 0; }
+      how="$1"; findmnt() { if [[ "$*" == *PROPAGATION* ]]; then echo "${how}"; else echo /dev/x2; fi; }
+      mount() { echo "$*" >> "${T}/mounts"; }; blkid() { echo ext4; }; btrfs() { :; }; umount() { echo "umount $*" >> "${T}/mounts"; gone="$1"; }; swapon() { :; }; lsblk() { :; }
+      : > "${T}/mounts"; ROOT_PARTITION=/dev/x2 ESP_PARTITION=/dev/x1 FILESYSTEM=ext4 BTRFS_SUBVOLUMES="" SWAP_TYPE=none ENCRYPTION=none LUKS_ENABLED=no PARTITION_SCHEME=auto
+      mount_filesystems >/dev/null 2>&1 || true; sed "s|${T}||; s|.*/dev/x1 .*|ESP again|" "${T}/mounts" | paste -sd'|' - )
+}
+assert_eq "it is kept out of other namespaces, and so is the ESP" "umount /mnt/boot/efi|--make-rprivate /mnt|ESP again" "$(_mounted shared)"
+assert_eq "nobody else has it: the ESP stays as it is" "--make-rprivate /mnt" "$(_mounted private)"
 
 echo ""
 echo "=== Results ==="

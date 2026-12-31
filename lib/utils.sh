@@ -276,6 +276,13 @@ has_network() {
     timeout 8 bash -c 'exec 3<>/dev/tcp/repo.chimera-linux.org/443' &>/dev/null
 }
 
+# repository_answers — The repository itself, not a page to log in to the network
+#
+# With certificates, so only once the clock is set. The Base ISO has no curl and no wget.
+repository_answers() {
+    fetch -q -T 10 -o /dev/null https://repo.chimera-linux.org/ &>/dev/null
+}
+
 # mount_untouched <partition> <fstype> <dir> [option] — Look at a filesystem of
 # somebody else without writing to it (void#56). The option is a subvolume, as in
 # "subvol=@". Always followed by release_untouched <dir>.
@@ -420,16 +427,15 @@ _device_in_use() {
 
 # _sync_esp <directory> <phase> — To the disk with what the phase has written to the ESP
 #
-# Fails when the device refuses: the boot loader may be incomplete then, and nobody was told.
-# A sync that knows no -f is no error.
+# Stops when the device refuses: the boot loader may be incomplete. Going on ended with a system
+# that does not start and with the checkpoint `finalize`, after which --resume does nothing.
+# "I/O error" is what musl calls it. A sync that knows no -f is no error.
 _sync_esp() {
     local why
-    if why=$(sync -f "$1" 2>&1); then return 0; fi
+    if why=$(LC_ALL=C sync -f "$1" 2>&1); then return 0; fi
     sync
-    if [[ "${why}" != *"nput/output error"* && "${why}" != *"o space left"* && "${why}" != *"ead-only file system"* ]]; then return 0; fi
-    ewarn "The EFI partition could not be written (${why##*: }). The boot loader on it may be incomplete — check the disk before rebooting"
-    skipped_step_record "Writing the EFI partition (phase $2): ${why##*: }. Check the disk"
-    return 1
+    if [[ "${why}" != *"nput/output error"* && "${why}" != *"I/O error"* && "${why}" != *"o space left"* && "${why}" != *"ead-only file system"* ]]; then return 0; fi
+    die "The EFI partition could not be written in the phase \"$2\" (${why##*: }), so the boot loader on it may be incomplete. What is installed so far is kept. Check the disk, then run ./install.sh --resume: it repeats this phase."
 }
 
 # checkpoint_set — Mark a phase as completed
@@ -439,7 +445,6 @@ _sync_esp() {
 # would skip that phase. The ESP is a filesystem of its own.
 checkpoint_set() {
     local name="$1" esp
-    local esp_failed=0
     mkdir -p "${CHECKPOINT_DIR}"
     if [[ "${DRY_RUN:-0}" != "1" ]]; then
         local world="${MOUNTPOINT}/etc/apk/world" copy="${MOUNTPOINT}${WORLD_ON_TARGET}"
@@ -451,11 +456,9 @@ checkpoint_set() {
         # Renamed when it is on the disk, so there is always a whole one
         if [[ -s "${copy}.new" ]]; then mv -f "${copy}.new" "${copy}"; fi
         for esp in "${MOUNTPOINT}/boot/efi" "${MOUNTPOINT}/boot"; do
-            if [[ -d "${esp}" ]] && ! _sync_esp "${esp}" "${name}"; then esp_failed=1; fi
+            if [[ -d "${esp}" ]]; then _sync_esp "${esp}" "${name}"; fi
         done
     fi
-    # The phase that writes there is not done: --resume has to repeat it
-    if [[ ${esp_failed} -eq 1 && "${name}" == "bootloader" ]]; then return 0; fi
     touch "${CHECKPOINT_DIR}/${name}"
     checkpoint_settle
     # What comes now has to have a later time, see _newer_than
