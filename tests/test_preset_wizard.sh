@@ -246,9 +246,9 @@ _inferred() {
     )
 }
 assert_eq "wznowienie, fstab bez subvol=: układ jawnie pusty" "[]" "$(_inferred noatime)"
-# Nazwa, której układ nie przyjmie, wracałaby do kreatora przy każdym wejściu na ekran
-assert_eq "wznowienie, w fstab nazwa nie do zapisania: pominięta, reszta zostaje" "[@:/:my data:/opt] /srv" \
-    "$(_inferred $'subvol=@ 0 1\n/dev/fake2 /srv btrfs subvol=/a\\134b 0 2\n/dev/fake2 /opt btrfs subvol=/my\\040data')"
+# Nazwa albo miejsce, którego układ nie przyjmie, wracałoby do kreatora przy każdym wejściu na ekran
+assert_eq "wznowienie, w fstab nazwa albo miejsce nie do zapisania: pominięte, reszta zostaje" "[@:/:my data:/opt] /srv /my place" \
+    "$(_inferred $'subvol=@ 0 1\n/dev/fake2 /srv btrfs subvol=/a\\134b 0 2\n/dev/fake2 /my\\040place btrfs subvol=/ok 0 2\n/dev/fake2 /opt btrfs subvol=/my\\040data')"
 
 # Drugi przebieg w tej samej sesji: root jest już zamontowany, a plik
 # konfiguracji kreatora nadal mówi o pustym układzie.

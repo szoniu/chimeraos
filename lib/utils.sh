@@ -669,11 +669,11 @@ _infer_from_fstab() {
         if [[ "${fstype}" == "btrfs" && "${mpoint}" != "/" && -n "${BTRFS_SUBVOLUMES:-}" && \
               "${opts}" =~ subvol=/?([^,:]+) && "${mpoint}" == /* && "/${mpoint}/" != */../* && "${mpoint}" != *:* ]]; then
             local subvol="${BASH_REMATCH[1]//\\040/ }"
-            if subvolume_fits "${subvol}"; then
+            if subvolume_fits "${subvol}:${mpoint}"; then
                 BTRFS_SUBVOLUMES+=":${subvol}:${mpoint}"
             else
-                SUBVOLUMES_LEFT_ALONE+=" ${mpoint}"
-                ewarn "Subvolume '${subvol}' (${mpoint}) is left alone: with a name like this it cannot be put into the new system"
+                SUBVOLUMES_LEFT_ALONE+=" ${mpoint//\\040/ }"
+                ewarn "Subvolume '${subvol}' (${mpoint}) is left alone: with a name or a place like this it cannot be put into the new system"
             fi
         fi
 
