@@ -282,6 +282,27 @@ _summary() {
 assert_eq "no talk of erasing, and the filesystem that is on the disk" "Installation Summary|ask: Resume Installation xfs" "$(_summary /dev/dysk5)"
 assert_eq "a new installation is confirmed as before" "Installation Summary|WARNING|type: Confirm Installation ext4" "$(_summary "")"
 
+
+echo "=== --install with a file that has no passwords ==="
+# A preset has none unless asked for. The disk would be erased and nobody could log in.
+printf '%s\n' "KEYMAP='pl'" "USERNAME='jan'" > "${T}/preset.conf"
+# _account <file> <what the screen for the account does> [options] — how far it gets, and the file after it
+_account() {
+    { _installer 'take_lock() { :; }; init_dialog() { :; }; run_post_install() { :; }; dialog_msgbox() { :; }; is_root() { :; }
+        screen_user_config() { echo ASKED; '"$2"'; }
+        screen_progress() { echo "STARTS ${USERNAME:-nobody} ${ROOT_PASSWORD_HASH:-none} ${USER_PASSWORD_HASH:-none}"; }; main "$@"' --install --config "$1" "${@:3}" || true; } |
+        grep -oE 'ASKED|STARTS .*|no account in it|Nothing was changed' | paste -sd' ' -
+}
+ANSWERS="USERNAME=ewa ROOT_PASSWORD_HASH='\$6\$r' USER_PASSWORD_HASH='\$6\$u'"
+_ask() { NON_INTERACTIVE=0 _account "$@"; }
+assert_eq "asked before the disk is touched, and it goes on with the answers" 'ASKED STARTS ewa $6$r $6$u' "$(_ask "${T}/preset.conf" "${ANSWERS}")"
+assert_eq "…which are not written into the preset" "0" "$(grep -c PASSWORD "${T}/preset.conf" || true)"
+assert_eq "…given up: nothing happens" "ASKED Nothing was changed" "$(_ask "${T}/preset.conf" "return 1")"
+assert_eq "…Enter in the empty fields is no answer: asked again" 'ASKED ASKED STARTS ewa $6$r $6$u' \
+    "$(_ask "${T}/preset.conf" 'if [[ -e "'"${T}"'/again" ]]; then '"${ANSWERS}"'; else touch "'"${T}"'/again"; USERNAME=ewa; fi')"
+assert_eq "nobody to ask: stops" "no account in it Nothing was changed" "$(_account "${T}/preset.conf" : --non-interactive)"
+printf '%s\n' "ROOT_PASSWORD_HASH='\$6\$a'" "USER_PASSWORD_HASH='\$6\$b'" >> "${T}/preset.conf"
+assert_eq "all there: no question" 'STARTS jan $6$a $6$b' "$(_ask "${T}/preset.conf" :)"
 echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"

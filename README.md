@@ -188,7 +188,7 @@ presets/desktop-intel.conf         # Intel + btrfs + systemd-boot
 presets/desktop-nvidia-open.conf   # NVIDIA (open) + LUKS + GRUB
 ```
 
-Presety przenosne — sprzet re-wykrywany przy imporcie.
+Presety przenosne — sprzet re-wykrywany przy imporcie. **Hashy haseł w presecie nie ma**, chyba że wybierzesz to przy zapisie (presety zapisane przed 31.12.2026 je mają, więc usuń z nich linie `ROOT_PASSWORD_HASH` i `USER_PASSWORD_HASH`, zanim komuś je dasz); bez nich kreator pyta o hasła po wczytaniu. `--install` z plikiem bez haseł pyta o konto, zanim ruszy dysk.
 
 ## Typowe problemy
 
