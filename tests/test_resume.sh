@@ -550,6 +550,44 @@ _inferred() {
 }
 assert_eq "still encrypted, and still one disk" "0 luks=yes on /dev/sdc2 disk=/dev/sdc auto" "$(_inferred)"
 
+echo "=== What is read off the disk is worth no more than a config from there ==="
+# _read_off <file under /etc> <its text> <variable> — the code, and what the variable is then
+_read_off() {
+    (
+        _reset; _disk sda sda1:vfat:E1 sda2:ext4:R1; _install sda2 "" 0
+        printf 'UUID=R1 / ext4 x 0 1\nUUID=E1 /boot/efi vfat x 0 2\n' > "${DEV}/sda2/etc/fstab"
+        mkdir -p "${DEV}/sda2/etc/$(dirname "$1")"
+        if [[ "$2" == "-> "* ]]; then ln -s "${2#-> }" "${DEV}/sda2/etc/$1"; else printf '%s\n' "$2" > "${DEV}/sda2/etc/$1"; fi
+        unset "$3"; rc=0; ( infer_config_from_partition /dev/sda2 ext4 >/dev/null 2>&1; echo "0 ${!3-unset}" ) || echo "stopped"
+    )
+}
+assert_eq "a language that is a command" "0 unset" "$(_read_off locale.conf "LANG=\$(touch ${T}/ran)" LOCALE)"
+assert_eq "…a time zone" "0 unset" "$(_read_off timezone "UTC';id;'" TIMEZONE)"
+assert_eq "…also as a link" "0 unset" "$(_read_off localtime '-> /usr/share/zoneinfo/$(id)' TIMEZONE)"
+assert_eq "…a keyboard" "0 unset" "$(_read_off default/keyboard 'XKBLAYOUT="pl`id`"' KEYMAP)"
+assert_eq "…a host name" "0 unset" "$(_read_off hostname 'box$(id)' HOSTNAME)"
+assert_eq "good ones are taken" "0 pl_PL.UTF-8|0 Europe/Warsaw|0 pl|0 box-1" \
+    "$(_read_off locale.conf 'LANG=pl_PL.UTF-8' LOCALE)|$(_read_off localtime '-> /usr/share/zoneinfo/Europe/Warsaw' TIMEZONE)|$(_read_off default/keyboard 'XKBLAYOUT="pl"' KEYMAP)|$(_read_off hostname box-1 HOSTNAME)"
+assert_eq "…a language in quotes as well" "0 pl_PL.UTF-8|0 pl_PL.UTF-8" "$(_read_off locale.conf 'LANG="pl_PL.UTF-8"' LOCALE)|$(_read_off profile.d/locale.sh "export LANG='pl_PL.UTF-8'" LOCALE)"
+# The real step, with the shell of the new system: only its /etc is a directory of the test
+assert_eq "the step that sets the language runs nothing" "quiet" "$(
+    _reset; _disk sda sda1:vfat:E1 sda2:ext4:R1; _install sda2 "" 0; mkdir -p "${T}/new/etc"; rm -f "${T}/ran"
+    printf '%s\n' "LANG=\$(touch ${T}/ran)" > "${DEV}/sda2/etc/locale.conf"
+    source "${LIB_DIR}/system.sh"
+    chroot_exec() { /bin/sh -c "${*//\/etc\//${T}/new/etc/}"; }; apk_install_if_available() { :; }
+    unset LOCALE; infer_config_from_partition /dev/sda2 ext4 >/dev/null 2>&1 || true; system_set_locale >/dev/null 2>&1
+    [[ -e "${T}/ran" ]] && echo RAN || echo quiet)"
+assert_eq "…without the variable that somebody has put behind it" "0 C" "$(_read_off locale.conf 'LANG=C LD_PRELOAD=/x.so' LOCALE)"
+assert_eq "…up to the first space, the end of a line from Windows, a comment" "0 pl_PL.UTF-8|0 pl_PL.UTF-8|0 pl_PL.UTF-8" \
+    "$(_read_off locale.conf 'LANG=pl_PL.UTF-8 ' LOCALE)|$(_read_off locale.conf $'LANG="pl_PL.UTF-8"\r' LOCALE)|$(_read_off profile.d/locale.sh 'export LANG=pl_PL.UTF-8 # x' LOCALE)"
+assert_eq "…a keyboard as well" "0 pl|0 pl|0 pl,us|0 pl" \
+    "$(_read_off default/keyboard "XKBLAYOUT='pl'" KEYMAP)|$(_read_off default/keyboard 'XKBLAYOUT=pl ' KEYMAP)|$(_read_off default/keyboard 'XKBLAYOUT="pl,us"' KEYMAP)|$(_read_off vconsole.conf 'KEYMAP=pl # x' KEYMAP)"
+# Without them the installation would go on with the default layout, or without its swap
+assert_eq "what says where things are is not dropped" "0 my\\040root:/:@srv:/srv|0 LABEL=sw" \
+    "$(_read_off fstab $'UUID=R1 / btrfs subvol=my\\040root 0 1\nUUID=E1 /boot/efi vfat x 0 2\nUUID=R1 /srv btrfs subvol=@srv 0 2' BTRFS_SUBVOLUMES)|$(_read_off fstab $'UUID=R1 / ext4 x 0 1\nUUID=E1 /boot/efi vfat x 0 2\nLABEL=sw none swap sw 0 0' SWAP_PARTITION)"
+assert_eq "no room in /tmp to look at them: stop, nothing is taken on trust" "stopped" \
+    "$( mktemp() { if [[ "$*" == *config-check* ]]; then return 1; fi; command mktemp "$@"; }; _read_off hostname box-1 HOSTNAME )"
+
 assert_eq "two paths that lead nowhere are not one device" "no" "$(same_device /no/such/a /no/such/b && echo yes || echo no)"
 
 echo "=== Checkpoints that failed validation do not come back from the disk ==="
