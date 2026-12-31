@@ -172,6 +172,12 @@ Po potwierdzeniu installer:
 5. Konfiguruje system (timezone, hostname, uzytkownicy)
 6. Wlacza uslugi dinit (SDDM/GDM, NetworkManager, etc.)
 
+## Hibernacja (uśpienie na dysk)
+
+Działa tylko z partycją wymiany i bez LUKS. Instalator podaje wtedy startowi, gdzie szukać zapisanej sesji (`resume=UUID=...`). Rozmiar partycji wybierz nie mniejszy niż pamięć komputera. Po aktualizacji jądra najpierw uruchom komputer ponownie: nowe jądro nie wczyta sesji zapisanej przez stare.
+
+W każdym innym układzie (zram, brak wymiany, LUKS) w linii jądra stoi `noresume` i pulpit hibernacji nie proponuje. Przy LUKS klucz do dysku trafiłby na niezaszyfrowaną partycję. Uśpienie do pamięci działa zawsze.
+
 ## Dual-boot z Windows/Linux
 
 - Auto-wykrywanie ESP z Windows Boot Manager i innych Linuksow
