@@ -64,7 +64,7 @@ assert_eq "a value over two lines: told to put it on one" "1" "$( ( config_load 
 echo "=== Text that would become a command later on ==="
 for _line in "SWAP_SIZE_MIB='a[\$(touch ${RAN})]'" "SWAP_SIZE_MIB='08'" "KEYMAP='\$(touch ${RAN})'" "TIMEZONE='\`touch ${RAN}\`'" \
              "USERNAME='x;touch ${RAN}'" "USERNAME='x -o'" "USERNAME='-d'" "ROOT_PARTITION='/dev/sda1 -o bind /etc'" "ESP_PARTITION='-t'" "USER_GROUPS='wheel;touch ${RAN}'" "EXTRA_PACKAGES='vim & touch ${RAN}'" \
-             "EXTRA_PACKAGES='vim | sh'" "EXTRA_PACKAGES='vim --repository http://x/'" "DESKTOP_EXTRAS='-X /tmp/x'" "LOCALE=\$'C\\ntouch ${RAN}'" "HOSTNAME='a b*'" "GPU_DEVICE_NAME=\$'two\\nlines'" \
+             "EXTRA_PACKAGES='vim | sh'" "EXTRA_PACKAGES='vim --repository http://x/'" "DESKTOP_EXTRAS='-X /tmp/x'" "DESKTOP_EXTRAS='\"vim\" \"-X\"'" "BTRFS_SUBVOLUMES='@:/:a\"b:/srv'" 'BTRFS_SUBVOLUMES='"'@:/:a\\b:/srv'" "LOCALE=\$'C\\ntouch ${RAN}'" "HOSTNAME='a b*'" "GPU_DEVICE_NAME=\$'two\\nlines'" \
              "UMPC_PANEL_ORIENTATION='right_side_up init=/bin/sh'" "SHRINK_NEW_SIZE_MIB='1+1'" \
              "USER_PASSWORD_HASH=\$'\$6\$a\$b\\nroot:\$6\$c\$d'" "ROOT_PASSWORD_HASH='a:b'"; do
     assert_eq "refused: $(printf '%q' "${_line//${RAN}/F}")" "1 quiet before de" "$(_loads "${_line}")"
@@ -83,6 +83,7 @@ while IFS='=' read -r _name _text; do
     assert_eq "${_name}: ${_text}" "${_text}" "$(_value "${_name}")"
 done <<'GOOD'
 BTRFS_SUBVOLUMES=@:/:@home:/home:@backup (old) [1]:/backup
+BTRFS_SUBVOLUMES=@:/:john's $1 `x`:/srv
 TARGET_DISK=/dev/disk/by-id/nvme-X_1.2
 LOCALE=ca_ES.UTF-8@valencia
 TIMEZONE=America/Port-au-Prince
@@ -94,6 +95,18 @@ ROOT_PARTITION=/dev/mapper/cryptroot
 ROOT_PASSWORD_HASH=$6$a.b/c$d
 USER_PASSWORD_HASH=!*
 GOOD
+# An older version kept the quotes whiptail puts around every item. Refused, an interrupted
+# installation would lose its settings, the hashes of the passwords among them.
+printf '%s\n' "TARGET_DISK='/dev/sda'" "DESKTOP_EXTRAS='\"firefox\" \"kate\"'" "EXTRA_PACKAGES='\"btop\" htop'" > "${F}"
+assert_eq "lists with the quotes of whiptail in them: loaded without" "firefox kate|btop htop" "$(_value DESKTOP_EXTRAS)|$(_value EXTRA_PACKAGES)"
+assert_eq "…and --resume does not call them damaged" "yes" "$(config_is_safe "${F}" 2>/dev/null && echo yes || echo no)"
+# Without these "htop" would be a command
+assert_eq "quotes that hold the value together stay" "vim htop|vim htop" "$(echo 'EXTRA_PACKAGES="vim htop"' > "${F}"; _value EXTRA_PACKAGES)|$(echo "EXTRA_PACKAGES='vim'\" \"'htop'" > "${F}"; _value EXTRA_PACKAGES)"
+# An empty copy would load as a config without a single setting in it. ulimit -f stands in
+# for the full disk.
+echo "HOSTNAME='box'" > "${F}"
+assert_eq "no room in /tmp: refused, not loaded as an empty one" "1 before" \
+    "$( ( HOSTNAME=before LOG_FILE=/dev/null; trap '' XFSZ; ulimit -f 0; rc=0; config_load "${F}" >/dev/null 2>&1 || rc=$?; echo "${rc} ${HOSTNAME}" ) )"
 for _f in "${SCRIPT_DIR}"/presets/*.conf; do
     [[ -f "${_f}" ]] || continue
     assert_eq "the example $(basename "${_f}")" "0" "$( ( rc=0; config_load "${_f}" >/dev/null 2>&1 || rc=$?; echo "${rc}" ) )"
@@ -109,6 +122,7 @@ echo "=== What the wizard cannot save so that it loads again is said on the summ
 # _summary <variable> <value> — what validate_config says about it
 _summary() { ( printf -v "$1" '%s' "$2"; DRY_RUN=1 validate_config 2>/dev/null || true ) | grep -- "- $1 " || true; }
 assert_eq "a value that would be refused later" "1" "$(_summary EXTRA_PACKAGES 'vim (x)' | grep -c 'must not contain' || true)"
+assert_eq "quotes typed in" "1" "$(_summary EXTRA_PACKAGES '"vim"' | grep -c 'must not contain' || true)"
 assert_eq "a size typed with a zero in front" "- SWAP_SIZE_MIB has to be a number" "$(_summary SWAP_SIZE_MIB 04096)"
 assert_eq "a good one is not mentioned" "" "$(_summary EXTRA_PACKAGES 'vim htop')"
 

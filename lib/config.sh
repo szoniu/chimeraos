@@ -46,7 +46,7 @@ config_save() {
 # Blank means space and tab here, not [[:space:]]: to bash a CR is part of the word, so
 # after it "#" starts no comment. Comments are not passed on at all.
 _config_plain_lines() {
-    local file="$1" line name bad=0 line_num=0
+    local file="$1" line name text bad=0 line_num=0
     local q="'" value assignment
     value="([[:alnum:]_@%+=:,./^-]|\\\\${q}|${q}[^${q}]*${q}|[\$]${q}([^${q}\\\\]|\\\\.)*${q}|\"[^\"\$\`\\\\]*\")*"
     assignment="^[ "$'\t'"]*(export[ "$'\t'"]+)?([A-Z_][A-Z0-9_]*)=(${value})([ "$'\t'"]+#.*)?[ "$'\t'"]*\$"
@@ -62,7 +62,17 @@ _config_plain_lines() {
         if [[ " ${CONFIG_VARS[*]} " != *" ${name} "* ]]; then
             ewarn "Unknown variable at line ${line_num}: ${name} (skipping)"
         elif [[ "${line}" =~ ${assignment} ]]; then
-            printf '%s=%s\n' "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+            name="${BASH_REMATCH[2]}" text="${BASH_REMATCH[3]}"
+            # Older versions saved these with the quotes whiptail puts around every item.
+            # Taken out only of one '…': anywhere else they are what holds the value together.
+            if [[ "${name}" =~ ^(EXTRA_PACKAGES|DESKTOP_EXTRAS)$ && "${text}" == "${q}"*"${q}" && "${text//[^${q}]/}" == "${q}${q}" ]]; then
+                text="${text//\"/}"
+            fi
+            # A line that is missing is a setting nobody would miss before it is too late
+            if ! printf '%s=%s\n' "${name}" "${text}"; then
+                eerror "Cannot write to ${TMPDIR:-/tmp}, is it full?"
+                return 1
+            fi
         else
             eerror "Line ${line_num} of ${file}: the value of ${name} is not plain text. Write it on one line, in single quotes, without \$( ) and variables"
             bad=1
@@ -104,8 +114,8 @@ _config_values_fit() (
                 if [[ "${value}" =~ ^(/[A-Za-z0-9_./:@+=,-]+)?$ ]]; then continue; fi
                 eerror "${name} has to be the path of a device" ;;
             BTRFS_SUBVOLUMES)     # names found on the disk may have brackets in them
-                if [[ "${value}" != *[\$\`\"\\\'[:cntrl:]]* ]]; then continue; fi
-                eerror "${name} must not contain quotes, \$, \`, \\ or control characters" ;;
+                if subvolume_fits "${value}"; then continue; fi
+                eerror "${name} must not contain double quotes, \\ or control characters" ;;
             DETECTED_OSES_SERIALIZED|*_DEVICE_NAME|UMPC_MODEL|UMPC_VENDOR)
                 if [[ "${value}" != *[$'\n\r']* ]]; then continue; fi
                 eerror "${name} has to be a single line" ;;

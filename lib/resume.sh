@@ -810,7 +810,7 @@ resume_keep_layout() {
             for name in "${found[@]:1}"; do
                 # The layout is written name:path:name:path, and the name goes into the
                 # options of mount
-                if [[ "${name}" == *[:,\\[:cntrl:]]* ]]; then
+                if [[ "${name}" == *[:,]* ]] || ! subvolume_fits "${name}"; then
                     dialog_msgbox "Subvolume Left Alone" \
                         "${RESUME_FOUND_PARTITION} has a subvolume '${name}'. With a name like this\nit cannot be put into the new system. Nothing happens to it." || true
                     continue
