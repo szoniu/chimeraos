@@ -446,9 +446,11 @@ main() {
                     fi
 
                     if [[ ${infer_rc} -eq 0 ]]; then
+                        _adopt_found_installation
+                        resume_adopt_swap
                         SWAP_TYPE="${SWAP_TYPE:-zram}"   # not known: what the wizard offers first
                         export SWAP_TYPE
-                        _adopt_found_installation
+                        config_save "${CONFIG_FILE}"
                         if ! checkpoint_reached "users"; then require_account "The interrupted installation"; fi
 
                         local inferred_summary=""
@@ -475,6 +477,10 @@ main() {
                         screen_progress
                         run_post_install
                     else
+                        # Nobody is there to fill in the wizard
+                        if [[ "${NON_INTERACTIVE:-0}" == "1" ]]; then
+                            die "Found an interrupted installation on ${RESUME_FOUND_PARTITION}, but not all of its settings, and --non-interactive leaves nobody to ask. ${RESUME_CHANGED:-Nothing was changed.} Run ./install.sh --resume without it."
+                        fi
                         dialog_msgbox "Resume: Partial Recovery" \
                             "Found checkpoints on ${RESUME_FOUND_PARTITION} but could not fully infer configuration.\n\nSome fields have been pre-filled from the installed system.\nPlease complete the wizard. Completed phases will be skipped automatically.${not_looked_into}" || true
 

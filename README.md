@@ -346,6 +346,8 @@ chmod +x hooks/before_install.sh
 
 Dostepne hooki: `before_install`, `after_install`, `before_preflight`, `after_preflight`, `before_disks`, `after_disks`, `before_bootstrap`, `after_bootstrap`, `before_chroot_setup`, `after_chroot_setup`, `before_apk_update`, `after_apk_update`, `before_kernel`, `after_kernel`, `before_fstab`, `after_fstab`, `before_system_config`, `after_system_config`, `before_bootloader`, `after_bootloader`, `before_swap_setup`, `after_swap_setup`, `before_networking`, `after_networking`, `before_desktop`, `after_desktop`, `before_users`, `after_users`, `before_extras`, `after_extras`, `before_finalize`, `after_finalize`.
 
+`before_disks` nie rusza przy `--resume`: dysk ma juz instalacje. Przy `--dry-run` zaden hook nie jest uruchamiany, tylko wymieniony.
+
 ## Wykrywanie peryferiow
 
 Installer automatycznie wykrywa sprzet i wyswietla go w ekranie Hardware:

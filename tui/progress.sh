@@ -309,6 +309,8 @@ screen_progress() {
         echo "" >/dev/tty
     fi
 
+    maybe_exec 'before_install'
+
     for entry in "${INSTALL_PHASES[@]}"; do
         local phase_name phase_desc
         IFS='|' read -r phase_name phase_desc <<< "${entry}"
@@ -348,6 +350,8 @@ screen_progress() {
         _execute_phase "${phase_name}" "${phase_desc}"
     done
 
+    maybe_exec 'after_install'
+
     unset LIVE_OUTPUT
 
     dialog_msgbox "Installation Complete" \
@@ -386,7 +390,9 @@ _execute_phase() {
     local phase_desc="$2"
 
     einfo "=== Phase: ${phase_desc} ==="
-    maybe_exec "before_${phase_name}"
+    # Nothing is partitioned on a disk that is kept, and what a hook does to get one ready
+    # for that would be done to the installation on it
+    if [[ "${phase_name}" != "disks" || "${_KEEP_DISK}" != "1" ]]; then maybe_exec "before_${phase_name}"; fi
 
     case "${phase_name}" in
         preflight)

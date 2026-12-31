@@ -226,6 +226,9 @@ Obsługa locale i pakietów językowych:
 - **Droga wstecz omija `screen_preset_save`** (`run_wizard`): „No” wracało tam na podsumowanie z błędami. Samo Esc nie wystarcza, bo whiptail 0.52.24 go nie obsługuje. Kody `dialog_yesno`: „No” 1, Esc 128 (gum) albo 255 (dialog).
 - **Ekran nie może zgubić wartości z presetu:** zaznaczenia i podpowiedzi bierz ze zmiennej, nie ze stałej.
 - **gum dzieli `--selected` po przecinkach** — w opisach poprzedza je `\,`.
+- **`dialog_text`, nigdy `echo -e`**: `lsblk` pisze znaki sterujące etykiety jako `\x1b`, a `echo -e` robił z nich prawdziwe: obcy dysk mógł wyczyścić ekran nad pytaniem o ERASE.
+- **Nieudany `read` z `/dev/tty` to nie odpowiedź**: zniknął terminal. Bez tego lista pytała w kółko, a pole brało swoją podpowiedź.
+- **`has_network` to ping albo port 443 serwera**, bez curl i TLS: zegar jest ustawiany później.
 - **`BTRFS_SUBVOLUMES`: brak zmiennej = układ domyślny (uzupełnia `config_load`), jawnie pusta = bez subwolumenów.** `mount_filesystems` rozpoznaje istniejące `@` i zapisuje je jako `@:/`. O położenie roota pytaj tylko `btrfs_root_on_subvolume()` (`lib/utils.sh`). Chroot dostaje wynik `config_save`, nie kopię `CONFIG_FILE` sprzed partycjonowania.
 - **Czekanie na węzły jest w pętli `disk_execute_plan`, zaraz po `sfdisk`**, nie po niej: `mkfs` to następna pozycja tej samej listy. `/dev/mapper/*` jest pomijane, bo kontener otwiera się później; czekana jest `LUKS_PARTITION`.
 - **Dual-boot: numeru nowej partycji nigdy nie wyliczaj.** `sfdisk --append` bierze pierwszy wolny, więc przy partycjach 1, 2, 4 tworzy 3, a „liczba + 1” i „ostatnia z listy” wskazują 4, czyli cudze dane. `_disk_resolve_appended_root` porównuje tablicę partycji sprzed i po podziale (`sfdisk --dump`, nie `lsblk`: udev czyta tablicę ponownie i jądro na chwilę gubi partycje) i przerywa, gdy nowa nie jest dokładnie jedna; LUKS i `mkfs` trafiają do planu dopiero potem. Pilnuje tego `tests/test_dualboot_partition.sh` (prawdziwy `sfdisk` na obrazie w pliku).
@@ -280,6 +283,7 @@ bash tests/test_dualboot_partition.sh # Dual-boot: formatowana tylko partycja ut
 bash tests/test_preset_wizard.sh   # Kreator po presecie: przeskok, droga wstecz, pakiety, btrfs, czekanie po sfdisk
 bash tests/test_resume.sh          # Wznowienie: skan, LUKS, cudze i ukończone systemy, nazwy partycji po zmianie dysków
 bash tests/test_untouched.sh       # Zaglądanie na cudze partycje niczego nie zapisuje
+bash tests/test_void47.sh        # Z listy void#47: etykieta dysku, utrata terminala, sieć bez pinga, błąd zapisu ESP, root zamontowany wcześniej
 bash tests/e2e/look.sh             # TYLKO w maszynie testowej, jako root: sumy ext4, xfs, btrfs, f2fs i ntfs po zaglądaniu
 bash tests/test_progress.sh        # Kiedy dysk wolno partycjonować, a kiedy nigdy
 bash tests/test_resume_flow.sh     # --resume od wiersza poleceń po kreator, dane wznowienia na dysku

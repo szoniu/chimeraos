@@ -265,12 +265,15 @@ ensure_dns() {
 # has_terminal — Is there anybody to ask? The terminal and not stdin: the dialogs read from it
 has_terminal() { { : < /dev/tty; } 2>/dev/null; }
 
-# has_network — ping first, then HTTPS: many networks drop ICMP, and virtual machines too
+# has_network — Check basic network connectivity
+#
+# Ping is dropped in many networks. So port 443 of the server the installation needs: without
+# curl, which a live medium may not have, and without TLS, which fails when the clock is wrong.
+# The clock is set after this.
 has_network() {
     ping -c 1 -W 3 chimera-linux.org &>/dev/null && return 0
     ping -c 1 -W 3 google.com &>/dev/null && return 0
-    # The Base ISO has no curl and no wget, only fetch
-    fetch -q -T 5 -o /dev/null https://repo.chimera-linux.org/ &>/dev/null
+    timeout 8 bash -c 'exec 3<>/dev/tcp/repo.chimera-linux.org/443' &>/dev/null
 }
 
 # mount_untouched <partition> <fstype> <dir> [option] — Look at a filesystem of
@@ -415,6 +418,20 @@ _device_in_use() {
     compgen -G "${sys}/fs/btrfs/*/devices/${name}" >/dev/null || compgen -G "${sys}/class/block/${name}/holders/*" >/dev/null
 }
 
+# _sync_esp <directory> <phase> — To the disk with what the phase has written to the ESP
+#
+# Fails when the device refuses: the boot loader may be incomplete then, and nobody was told.
+# A sync that knows no -f is no error.
+_sync_esp() {
+    local why
+    if why=$(sync -f "$1" 2>&1); then return 0; fi
+    sync
+    if [[ "${why}" != *"nput/output error"* && "${why}" != *"o space left"* && "${why}" != *"ead-only file system"* ]]; then return 0; fi
+    ewarn "The EFI partition could not be written (${why##*: }). The boot loader on it may be incomplete — check the disk before rebooting"
+    skipped_step_record "Writing the EFI partition (phase $2): ${why##*: }. Check the disk"
+    return 1
+}
+
 # checkpoint_set — Mark a phase as completed
 #
 # What the checkpoint stands for goes to the disk first. After a power cut the
@@ -422,6 +439,7 @@ _device_in_use() {
 # would skip that phase. The ESP is a filesystem of its own.
 checkpoint_set() {
     local name="$1" esp
+    local esp_failed=0
     mkdir -p "${CHECKPOINT_DIR}"
     if [[ "${DRY_RUN:-0}" != "1" ]]; then
         local world="${MOUNTPOINT}/etc/apk/world" copy="${MOUNTPOINT}${WORLD_ON_TARGET}"
@@ -433,9 +451,11 @@ checkpoint_set() {
         # Renamed when it is on the disk, so there is always a whole one
         if [[ -s "${copy}.new" ]]; then mv -f "${copy}.new" "${copy}"; fi
         for esp in "${MOUNTPOINT}/boot/efi" "${MOUNTPOINT}/boot"; do
-            if [[ -d "${esp}" ]]; then sync -f "${esp}" 2>/dev/null || true; fi
+            if [[ -d "${esp}" ]] && ! _sync_esp "${esp}" "${name}"; then esp_failed=1; fi
         done
     fi
+    # The phase that writes there is not done: --resume has to repeat it
+    if [[ ${esp_failed} -eq 1 && "${name}" == "bootloader" ]]; then return 0; fi
     touch "${CHECKPOINT_DIR}/${name}"
     checkpoint_settle
     # What comes now has to have a later time, see _newer_than
