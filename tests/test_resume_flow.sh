@@ -55,7 +55,7 @@ echo "=== What main does with the result of the scan ==="
 # _main <code of the scan> <found partition> [more stubs] — the real main in resume
 # mode. The disk was /dev/sda when the config was written and it is /dev/sdb now.
 _main() {
-    _installer "is_root() { ${ROOT:-true}; }; init_dialog() { :; }; ensure_dependencies() { :; }
+    _installer "${ACCOUNT-USERNAME=jan ROOT_PASSWORD_HASH=r USER_PASSWORD_HASH=u}; is_root() { ${ROOT:-true}; }; init_dialog() { :; }; ensure_dependencies() { :; }
         detect_esp() { ESP_PARTITIONS=(/dev/sdb1); }
         detect_installed_oses() { declare -gA DETECTED_OSES=(${OSES:-}); serialize_detected_oses; }
         try_resume_from_disk() {
@@ -107,6 +107,13 @@ out=$(OSES="[/dev/sdb2]=Chimera" _main 1 /dev/sdb2 "${_infers}")
 assert_eq "…the half-installed system is not another system" "SCHEME auto reuse= windows=0 swap=zram" "$(_scheme "${out}")"
 out=$(OSES="[/dev/sdc3]=Windows" _main 1 /dev/sdb2 "${_infers}")
 assert_eq "…and one on another disk says nothing about this one" "SCHEME auto reuse= windows=1 swap=zram" "$(_scheme "${out}")"
+# The accounts phase stops without a password, and every --resume came to the same place again
+_asks='NON_INTERACTIVE=0; has_terminal() { :; }; screen_user_config() { echo ASKED; USERNAME=ewa ROOT_PASSWORD_HASH=r USER_PASSWORD_HASH=u; };'
+_order() { grep -oE 'ASKED|PROGRESS' <<< "$1" | paste -sd' ' - || true; }
+assert_eq "worked out, and nobody knows the passwords: asked before going on" "ASKED PROGRESS" "$(_order "$(ACCOUNT=: _main 1 /dev/sdb2 "${_asks}")")"
+assert_eq "…the same with a config that has none" "ASKED PROGRESS" "$(_order "$(ACCOUNT=: _main 0 /dev/sdb2 "${_asks}")")"
+assert_eq "…the accounts are made already: not asked" "PROGRESS" "$(_order "$(ACCOUNT=: _main 1 /dev/sdb2 "${_asks} infer_config_from_partition() { touch \"\${CHECKPOINT_DIR}/users\"; ROOT_PARTITION=/dev/sdb2 ESP_PARTITION=/dev/sdb1 TARGET_DISK=/dev/sdb SWAP_TYPE=zram; };")")"
+assert_contains "…nobody to ask: stops with the reason" "nobody could log in" "$(ACCOUNT=: _main 1 /dev/sdb2)"
 rm -f "${CONFIG_FILE}"
 out=$(_main 2 "")
 assert_contains "nothing found: stop" "No interrupted installation was found" "${out}"
