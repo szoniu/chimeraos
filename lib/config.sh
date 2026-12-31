@@ -81,6 +81,14 @@ _config_plain_lines() {
     return "${bad}"
 }
 
+# subvolume_fits <name, or a whole layout> — Can it be mounted and written down?
+#
+# It goes into the options of mount and into fstab, never into a shell. A double quote
+# starts a quoted part there, and a backslash an escape.
+subvolume_fits() {
+    [[ "$1" != *[\"\\[:cntrl:]]* ]]
+}
+
 # _config_values_fit <plain lines> — Do the values stay text where they are used?
 #
 # Sizes are compared as numbers, and bash works those out, a command in an index

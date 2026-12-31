@@ -10,14 +10,6 @@ btrfs_root_on_subvolume() {
     [[ "${FILESYSTEM:-}" == "btrfs" && -n "${BTRFS_SUBVOLUMES-@}" ]]
 }
 
-# subvolume_fits <name, or a whole layout> — Can it be mounted and written down?
-#
-# It goes into the options of mount and into fstab, never into a shell. A double quote
-# starts a quoted part there, and a backslash an escape.
-subvolume_fits() {
-    [[ "$1" != *[\"\\[:cntrl:]]* ]]
-}
-
 # try — Execute a command with interactive recovery on failure
 # Usage: try "description" command [args...]
 # LIVE_OUTPUT=1 → show output on terminal via tee (for long-running phases)
