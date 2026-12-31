@@ -233,6 +233,7 @@ Obsługa locale i pakietów językowych:
 
 ### Wznowienie (`lib/resume.sh`)
 
+- **Jeden instalator naraz** (`take_lock` w `install.sh`, gentoo#28): `/run/chimera-installer.pid` z numerem procesu, brany przed logiem i czymkolwiek innym. Numer po zabitym (`kill -9`) nie blokuje, bo liczy się tylko żywy proces `install.sh`. Plik zostaje pusty, nie znika: na nim `flock` rozstrzyga dwa jednoczesne starty. Bez blokady idą `--help` i `--dry-run`, który ma własny log `…-dry-run.log`. Pułapka wyjścia zdejmuje tylko montowania tego procesu (`_CHROOT_MOUNTED`, `_TARGET_MOUNTED`).
 - **`--resume` nigdy nie partycjonuje ani nie formatuje** (`_KEEP_DISK` w `tui/progress.sh`): montuje albo kończy komunikatem. Brak punktu `disks`, nieudane montowanie i „nic nie znaleziono” to powody do zatrzymania, nie do nowej instalacji.
 - **Gotowego systemu nie wolno nadpisać po cichu.** `--install` zagląda na to, co ma skasować (`_finished_systems`, także gdy nic nie jest zamontowane: na końcu instalacji dysk jest odmontowany przed ostatnim oknem), i wymaga wpisania ERASE; z `--non-interactive` się zatrzymuje. Zamknięta partycja szyfrowana, nieaktywny LVM, root nie do zamontowania i dysk, którego nie da się obejrzeć, liczą się jako „nie da się wykluczyć”. Dual-boot w wolne miejsce pyta tylko o ukończony system. Kreator pyta o ERASE sam. Schemat ręczny niczego nie formatuje, więc nie rusza roota, na którym jest jakikolwiek plik (`_refuse_used_root`, drugi raz po zamontowaniu). Znakiem ukończonego systemu jest punkt kontrolny w /tmp: system używany od dawna mógł go już stracić. `system_finalize` nie kasuje punktów ani konfiguracji: przerwanie w tym miejscu zostawiałoby gotowy system bez śladu. Konfiguracja (hashe) znika dopiero po punkcie `finalize`.
 - **Nazwy partycji z zapisanej konfiguracji są nieaktualne po restarcie.** `rebase_on_found_partition` przelicza je od partycji, na której leżą dane. Na tym samym dysku tożsamością jest numer partycji; ESP albo swap na innym dysku tylko po UUID (fstab albo `ESP_UUID`/`SWAP_UUID`), inaczej stop. `ROOT_UUID` mówi, czyja jest konfiguracja.
@@ -280,6 +281,7 @@ bash tests/test_untouched.sh       # Zaglądanie na cudze partycje niczego nie z
 bash tests/e2e/look.sh             # TYLKO w maszynie testowej, jako root: sumy ext4, xfs, btrfs, f2fs i ntfs po zaglądaniu
 bash tests/test_progress.sh        # Kiedy dysk wolno partycjonować, a kiedy nigdy
 bash tests/test_resume_flow.sh     # --resume od wiersza poleceń po kreator, dane wznowienia na dysku
+bash tests/test_second_run.sh      # Drugi instalator obok trwającego: odmowa, --help i --dry-run bez skutków, blokada po kill -9
 bash tests/test_luks_container.sh  # Czyj jest kontener: stary nagłówek, zajęta nazwa cryptroot
 bash tests/test_gum_keys.sh        # Enter przed narysowaniem okna gum, stan terminala po wyjściu
 bash tests/test_bundled_gum.sh     # Skąd jest uruchamiany gum: nowy katalog w każdym przebiegu, PATH bez zmian, sprzątanie, kopia w nowym systemie z archiwum

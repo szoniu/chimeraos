@@ -4,6 +4,9 @@
 # mount state loss during multi-step installation. Use manual mounts instead.
 source "${LIB_DIR}/protection.sh"
 
+# 1 = the bind mounts are this process's own, so its exit trap may remove them
+_CHROOT_MOUNTED=0
+
 # chroot_setup — Prepare chroot environment with persistent bind mounts
 chroot_setup() {
     einfo "Setting up chroot environment..."
@@ -20,6 +23,7 @@ chroot_setup() {
 
     # Clean up stale mounts from a previous session (crash + resume)
     chroot_teardown 2>/dev/null || true
+    _CHROOT_MOUNTED=1
 
     # Ensure mount directories exist
     mkdir -p "${MOUNTPOINT}"/{proc,sys,dev,run}
@@ -66,6 +70,7 @@ chroot_teardown() {
         umount -l "${mnt}" 2>/dev/null || true
     done
 
+    _CHROOT_MOUNTED=0
     einfo "Chroot teardown complete"
 }
 

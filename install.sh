@@ -62,6 +62,50 @@ source "${TUI_DIR}/progress.sh"
 # --- Source data files ---
 source "${DATA_DIR}/gpu_database.sh"
 
+# --- One instance at a time ---
+# Two installers share the log, the config, the checkpoints and the mount point (gentoo#28)
+_LOCK_HELD=0
+if [[ ${EUID} -eq 0 ]]; then
+    : "${LOCK_FILE:=/run/chimera-installer.pid}"
+else
+    : "${LOCK_FILE:=${TMPDIR:-/tmp}/chimera-installer-${UID}.pid}"
+fi
+# Until main knows that there is no other one, the log may be that of the other one
+_LOG_FILE="${LOG_FILE}"
+LOG_FILE=/dev/null
+
+# take_lock — Stop here when another installer is at work
+take_lock() {
+    local other="" fd=""
+    local -a words=()
+    if { : >> "${LOCK_FILE}"; } 2>/dev/null; then
+        # Of two started in the same moment, the second has to read the number of the first
+        exec {fd}>>"${LOCK_FILE}"
+        flock "${fd}" 2>/dev/null || true
+        read -r other < "${LOCK_FILE}" || true
+    else
+        echo "Cannot write ${LOCK_FILE}: a second installer would not be noticed." >&2
+    fi
+    # A number left by one that was killed stops nobody
+    if [[ "${other}" =~ ^[0-9]+$ && "${other}" != "$$" ]]; then
+        mapfile -d '' -t words 2>/dev/null < "/proc/${other}/cmdline" || true
+    fi
+    if [[ "${words[*]}" == *install.sh* ]]; then
+        echo "The installer is already running (process ${other}). Nothing was changed. Go back to its window, or end it there with Ctrl-C." >&2
+        exit 1
+    fi
+    if [[ -n "${fd}" ]]; then
+        echo "$$" > "${LOCK_FILE}"
+        _LOCK_HELD=1
+        exec {fd}>&-
+    fi
+}
+
+release_lock() {
+    # Emptied, not removed: somebody may be waiting for this very file
+    if [[ ${_LOCK_HELD} -eq 1 ]]; then : > "${LOCK_FILE}" || true; _LOCK_HELD=0; fi
+}
+
 # --- Cleanup trap ---
 cleanup() {
     local rc=$?
@@ -75,7 +119,9 @@ cleanup() {
         exec 4>&-
     fi
 
-    if mountpoint -q "${MOUNTPOINT}/proc" 2>/dev/null; then
+    # Only mounts this process has made. Looking at the mount point alone, a second
+    # `./install.sh --help` took /proc and /dev away from a running installation.
+    if [[ "${_CHROOT_MOUNTED:-0}" == "1" ]]; then
         ewarn "Cleaning up chroot mount points..."
         chroot_teardown || true
     fi
@@ -96,8 +142,9 @@ cleanup() {
             luks_close    # opened, but never mounted
         fi
         eerror "Installer exited with code ${rc}"
-        eerror "Log file: ${LOG_FILE}"
+        if [[ "${LOG_FILE}" != /dev/null ]]; then eerror "Log file: ${LOG_FILE}"; fi
     fi
+    release_lock
     return ${rc}
 }
 trap cleanup EXIT
@@ -285,12 +332,20 @@ _adopt_found_installation() {
 
 # --- Entry point ---
 main() {
-    # A dry run must not touch the checkpoints, the config or the mount point of a
-    # real installation, not even of one that was interrupted.
+    # A dry run may go on next to a real installation: it has files of its own. Only
+    # --configure writes the usual config in either case.
+    if [[ "${DRY_RUN}" != "1" || "${MODE}" == "configure" ]]; then take_lock; fi
+    LOG_FILE="${_LOG_FILE}"
+
+    # A dry run must not touch the checkpoints, the config, the log or the mount point
+    # of a real installation, not even of one that was interrupted.
     if [[ "${DRY_RUN}" == "1" ]]; then
         _DRY_DIR=$(mktemp -d "${TMPDIR:-/tmp}/chimera-dry-run.XXXXXX")
         MOUNTPOINT="${_DRY_DIR}/target"
         CHECKPOINT_DIR="${_DRY_DIR}/checkpoints"
+        SKIPPED_LOG="${_DRY_DIR}/skipped.log"
+        # Stays, there may be something to read in it
+        if [[ "${LOG_FILE}" != /dev/null ]]; then LOG_FILE="${LOG_FILE%.log}-dry-run.log"; fi
         # --install reads its config, --configure is run to get one
         if [[ "${MODE}" == "full" || "${MODE}" == "resume" ]]; then CONFIG_FILE="${_DRY_DIR}/config"; fi
     elif [[ "${MODE}" == "resume" ]]; then
