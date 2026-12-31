@@ -239,6 +239,7 @@ Obsługa locale i pakietów językowych:
 - **Nazwy partycji z zapisanej konfiguracji są nieaktualne po restarcie.** `rebase_on_found_partition` przelicza je od partycji, na której leżą dane. Na tym samym dysku tożsamością jest numer partycji; ESP albo swap na innym dysku tylko po UUID (fstab albo `ESP_UUID`/`SWAP_UUID`), inaczej stop. `ROOT_UUID` mówi, czyja jest konfiguracja.
 - **Punkty kontrolne w `/tmp` na dysku to jeszcze nie przerwana instalacja:** ukończony system też je ma (`finalize` = pomijany), tak samo system, z którego uruchomiono instalator. Czytane jest tylko to, co należy do roota i nie jest dowiązaniem.
 - **Konfiguracja i preset to dane, nie kod.** `--install` bez `--config` czyta plik o stałej nazwie z `/tmp`, który może podłożyć każdy, a `config_load` go wczytuje jako powłokę. Dlatego przechodzą tylko linie, których wartość jest zwykłym tekstem (`_config_plain_lines`), a jedna zła odrzuca cały plik.
+- **Preset nie ma hashy haseł, chyba że ktoś o nie poprosi** (`preset_export <plik> with-passwords`, decyzja z 31.12.2026), a wczytany bez nich zeruje hasła z sesji: należą do innego użytkownika. `--install` pyta wtedy o konto przed podziałem dysku (`require_account`): inaczej do systemu nikt by się nie zalogował.
 - **Zwykły tekst też potrafi się wykonać później** (`_config_values_fit`): bash liczy `a[$(…)]` w `[[ x -le 0 ]]`. Reszta wartości trafia do poleceń powłoki nowego systemu (`chroot_exec`), więc nie może mieć znaków, które powłoka rozumie. Nowa zmienna liczbowa idzie na listę liczb, a z wolnym tekstem na listę wyjątków. Test: `tests/test_config_values.sh`.
 - **Plik o stałej nazwie z `/tmp` musi należeć do roota albo do osoby, która uruchomiła `sudo` lub `doas`** (`config_is_ours`, decyzja z 30.12.2026), i nikt inny nie może do niego pisać. Podany przez `--config` przechodzi zawsze. Po `su` nie wiadomo, kto pytał, więc trzeba podać `--config`.
 - **Konfiguracja z dysku przy `--resume`:** `_is_plain_config` wpuszcza tylko linie `NAZWA='wartość'`, a plik, którego nie wziąłby `config_load` (`config_is_safe`), liczy się jako uszkodzony i ustawienia są odtwarzane z systemu.
@@ -269,6 +270,7 @@ Obsługa locale i pakietów językowych:
 
 ```bash
 bash tests/test_config.sh          # Config round-trip
+bash tests/test_secrets.sh         # Preset: hashe haseł tylko na życzenie i tylko dla właściciela
 bash tests/test_config_values.sh   # Konfiguracja i preset są czytane, nigdy wykonywane
 bash tests/test_disk.sh            # Disk planning
 bash tests/test_infer_config.sh    # Config inference from installed system

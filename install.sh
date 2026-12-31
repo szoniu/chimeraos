@@ -330,6 +330,28 @@ _adopt_found_installation() {
     config_save "${CONFIG_FILE}"
 }
 
+# require_account <what has none> — --install and --resume go past the screen that asks for it
+#
+# A preset has no passwords unless they were asked for, and one written by hand has none as a
+# rule. The disk would be erased, and then nobody could log in. What is answered here stays
+# in memory and in the copy on the new system: the file is somebody's preset.
+require_account() {
+    if [[ "${DRY_RUN}" == "1" ]] || ! _account_vars_missing; then return 0; fi
+    # Without a terminal every question would answer itself
+    if [[ "${NON_INTERACTIVE:-0}" == "1" ]] || ! has_terminal; then
+        die "$1 has no account in it (${ACCOUNT_VARS[*]}), so nobody could log in to the new system. Nothing was changed. On a terminal, without --non-interactive, the installer asks for it."
+    fi
+    dialog_msgbox "No Account in This File" \
+        "$1\nhas no passwords, or no user. Presets are saved without passwords.\n\nThe next questions are about that. Nothing is changed on the disk before they are answered." || true
+    local tries
+    for tries in 1 2 3; do
+        screen_user_config || die "Without an account nobody could log in. Nothing was changed."
+        # Enter in an empty field leaves it empty
+        if ! _account_vars_missing; then return 0; fi
+    done
+    die "There is still no password for root or the user. The reason may be in ${LOG_FILE}. Nothing was changed."
+}
+
 # --- Entry point ---
 main() {
     # A dry run may go on next to a real installation: it has files of its own. Only
@@ -377,6 +399,7 @@ main() {
             if [[ ${CONFIG_GIVEN} -eq 0 ]]; then require_own_config; fi
             config_load "${CONFIG_FILE}"
             init_dialog
+            require_account "${CONFIG_FILE}"
             screen_progress
             run_post_install
             ;;
@@ -397,6 +420,8 @@ main() {
                     # Config + checkpoints recovered
                     config_load "${CONFIG_FILE}"
                     _adopt_found_installation
+                    # Of the disk, not of /tmp: these checkpoints were copied off it
+                    if ! checkpoint_reached "users"; then require_account "The interrupted installation"; fi
 
                     local completed_list=""
                     local cp_name
@@ -424,6 +449,7 @@ main() {
                         SWAP_TYPE="${SWAP_TYPE:-zram}"   # not known: what the wizard offers first
                         export SWAP_TYPE
                         _adopt_found_installation
+                        if ! checkpoint_reached "users"; then require_account "The interrupted installation"; fi
 
                         local inferred_summary=""
                         inferred_summary+="Partition: ${ROOT_PARTITION:-?}\n"

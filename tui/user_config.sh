@@ -81,6 +81,15 @@ screen_user_config() {
     # Groups from a preset (or an earlier visit) win over the defaults
     local groups_now=",${USER_GROUPS:-wheel,audio,video,input,plugdev},"
     _group_state() { [[ "${groups_now}" == *",$1,"* ]] && echo "on" || echo "off"; }
+    # Those that are not on the list, or Enter would lose them
+    local group
+    local -a others=()
+    for group in ${groups_now//,/ }; do
+        case "${group}" in
+            wheel|audio|video|input|plugdev|kvm|docker) ;;
+            *) others+=("${group}" "From the loaded settings" on) ;;
+        esac
+    done
     local groups
     groups=$(dialog_checklist "User Groups" \
         "wheel"   "Administrator (doas/sudo)" "$(_group_state wheel)" \
@@ -89,7 +98,8 @@ screen_user_config() {
         "input"   "Input devices"             "$(_group_state input)" \
         "plugdev" "Removable devices"         "$(_group_state plugdev)" \
         "kvm"     "Virtual machines"          "$(_group_state kvm)" \
-        "docker"  "Docker containers"         "$(_group_state docker)") \
+        "docker"  "Docker containers"         "$(_group_state docker)" \
+        "${others[@]}") \
         || return "${TUI_BACK}"
 
     # Convert quoted list to comma-separated
@@ -97,9 +107,10 @@ screen_user_config() {
     export USER_GROUPS
 
     # SSH
-    local answer=0
+    local answer=0 cursor=""
+    if [[ "${ENABLE_SSH:-}" == "no" ]]; then cursor=defaultno; fi
     dialog_yesno "SSH Server" \
-        "Enable SSH server for remote access?" || answer=$?
+        "Enable SSH server for remote access?" "${cursor}" || answer=$?
     if [[ ${answer} -gt 1 ]]; then return "${TUI_BACK}"; fi
     if [[ ${answer} -eq 0 ]]; then ENABLE_SSH="yes"; else ENABLE_SSH="no"; fi
     export ENABLE_SSH

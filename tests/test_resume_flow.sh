@@ -55,7 +55,7 @@ echo "=== What main does with the result of the scan ==="
 # _main <code of the scan> <found partition> [more stubs] — the real main in resume
 # mode. The disk was /dev/sda when the config was written and it is /dev/sdb now.
 _main() {
-    _installer "is_root() { ${ROOT:-true}; }; init_dialog() { :; }; ensure_dependencies() { :; }
+    _installer "${ACCOUNT-USERNAME=jan ROOT_PASSWORD_HASH=r USER_PASSWORD_HASH=u}; is_root() { ${ROOT:-true}; }; init_dialog() { :; }; ensure_dependencies() { :; }
         detect_esp() { ESP_PARTITIONS=(/dev/sdb1); }
         detect_installed_oses() { declare -gA DETECTED_OSES=(${OSES:-}); serialize_detected_oses; }
         try_resume_from_disk() {
@@ -107,6 +107,13 @@ out=$(OSES="[/dev/sdb2]=Chimera" _main 1 /dev/sdb2 "${_infers}")
 assert_eq "…the half-installed system is not another system" "SCHEME auto reuse= windows=0 swap=zram" "$(_scheme "${out}")"
 out=$(OSES="[/dev/sdc3]=Windows" _main 1 /dev/sdb2 "${_infers}")
 assert_eq "…and one on another disk says nothing about this one" "SCHEME auto reuse= windows=1 swap=zram" "$(_scheme "${out}")"
+# The accounts phase stops without a password, and every --resume came to the same place again
+_asks='NON_INTERACTIVE=0; has_terminal() { :; }; screen_user_config() { echo ASKED; USERNAME=ewa ROOT_PASSWORD_HASH=r USER_PASSWORD_HASH=u; };'
+_order() { grep -oE 'ASKED|PROGRESS' <<< "$1" | paste -sd' ' - || true; }
+assert_eq "worked out, and nobody knows the passwords: asked before going on" "ASKED PROGRESS" "$(_order "$(ACCOUNT=: _main 1 /dev/sdb2 "${_asks}")")"
+assert_eq "…the same with a config that has none" "ASKED PROGRESS" "$(_order "$(ACCOUNT=: _main 0 /dev/sdb2 "${_asks}")")"
+assert_eq "…the accounts are made already: not asked" "PROGRESS" "$(_order "$(ACCOUNT=: _main 1 /dev/sdb2 "${_asks} infer_config_from_partition() { touch \"\${CHECKPOINT_DIR}/users\"; ROOT_PARTITION=/dev/sdb2 ESP_PARTITION=/dev/sdb1 TARGET_DISK=/dev/sdb SWAP_TYPE=zram; };")")"
+assert_contains "…nobody to ask: stops with the reason" "nobody could log in" "$(ACCOUNT=: _main 1 /dev/sdb2)"
 rm -f "${CONFIG_FILE}"
 out=$(_main 2 "")
 assert_contains "nothing found: stop" "No interrupted installation was found" "${out}"
@@ -282,6 +289,33 @@ _summary() {
 assert_eq "no talk of erasing, and the filesystem that is on the disk" "Installation Summary|ask: Resume Installation xfs" "$(_summary /dev/dysk5)"
 assert_eq "a new installation is confirmed as before" "Installation Summary|WARNING|type: Confirm Installation ext4" "$(_summary "")"
 
+
+echo "=== --install with a file that has no passwords ==="
+# A preset has none unless asked for. The disk would be erased and nobody could log in.
+printf '%s\n' "KEYMAP='pl'" "USERNAME='jan'" > "${T}/preset.conf"
+# _account <file> <what the screen for the account does> [options] — how far it gets, and the file after it
+_account() {
+    { _installer 'take_lock() { :; }; init_dialog() { :; }; run_post_install() { :; }; dialog_msgbox() { :; }; is_root() { :; }; has_terminal() { [[ -z "${ALONE:-}" ]]; }
+        screen_user_config() { echo ASKED; '"$2"'; }
+        screen_progress() { echo "STARTS ${USERNAME:-nobody} ${ROOT_PASSWORD_HASH:-none} ${USER_PASSWORD_HASH:-none}"; }; main "$@"' --install --config "$1" "${@:3}" || true; } |
+        grep -oE 'ASKED|STARTS .*|no account in it|Nothing was changed' | paste -sd' ' -
+}
+ANSWERS="USERNAME=ewa ROOT_PASSWORD_HASH='\$6\$r' USER_PASSWORD_HASH='\$6\$u'"
+_ask() { NON_INTERACTIVE=0 _account "$@"; }
+assert_eq "asked before the disk is touched, and it goes on with the answers" 'ASKED STARTS ewa $6$r $6$u' "$(_ask "${T}/preset.conf" "${ANSWERS}")"
+assert_eq "…which are not written into the preset" "0" "$(grep -c PASSWORD "${T}/preset.conf" || true)"
+assert_eq "…given up: nothing happens" "ASKED Nothing was changed" "$(_ask "${T}/preset.conf" "return 1")"
+assert_eq "…Enter in the empty fields is no answer: asked again" 'ASKED ASKED STARTS ewa $6$r $6$u' \
+    "$(_ask "${T}/preset.conf" 'if [[ -e "'"${T}"'/again" ]]; then '"${ANSWERS}"'; else touch "'"${T}"'/again"; USERNAME=ewa; fi')"
+assert_eq "…but not for ever: a password that cannot be made is no reason to ask again and again" "ASKED ASKED ASKED Nothing was changed" "$(_ask "${T}/preset.conf" :)"
+assert_eq "no terminal, so every question would answer itself: stops" "no account in it Nothing was changed" "$(ALONE=1 _ask "${T}/preset.conf" :)"
+# What lies in /tmp is not about this disk, and is deleted a moment later
+mkdir -p "${CHECKPOINT_DIR}"; touch "${CHECKPOINT_DIR}/users"
+assert_eq "a checkpoint left by another run does not answer for it" "no account in it Nothing was changed" "$(_account "${T}/preset.conf" : --non-interactive)"
+rm -f "${CHECKPOINT_DIR}/users"
+assert_eq "nobody to ask: stops" "no account in it Nothing was changed" "$(_account "${T}/preset.conf" : --non-interactive)"
+printf '%s\n' "ROOT_PASSWORD_HASH='\$6\$a'" "USER_PASSWORD_HASH='\$6\$b'" >> "${T}/preset.conf"
+assert_eq "all there: no question" 'STARTS jan $6$a $6$b' "$(_ask "${T}/preset.conf" :)"
 echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"
