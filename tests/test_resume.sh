@@ -284,6 +284,13 @@ done
 _reset; _disk sda sda2:ext4:R1; _install sda2 "" 1; echo "LOCALE=\$(touch ${T}/ran)" >> "${DEV}/sda2${CONFIG_ON_TARGET}"
 assert_eq "a config with a command in it is no config" "1 /dev/sda2 no" "$(_resume) $([[ -e "${T}/ran" ]] && echo ran || echo no)"
 
+# Taken for a damaged one, it was worked out anew without the hashes of the passwords and
+# written over the good one on the disk
+_reset; _disk sda sda2:ext4:R1; _install sda2 "" 1
+assert_eq "no room in /tmp to look the config through: stop, it is not damaged" "3 " \
+    "$( mktemp() { if [[ "$*" == *config-check* ]]; then return 1; fi; command mktemp "$@"; }; _resume )"
+assert_eq "…with room it is taken" "0 /dev/sda2" "$(_resume)"
+
 echo "=== Two interrupted installations ==="
 # Choosing another disk in the wizard of --resume leaves the first one on purpose
 _two_found() { _reset; _disk sda sda2:ext4:R1; _install sda2 "" 1; _disk sdb sdb2:ext4:R2; _install sdb2 "" 1; }

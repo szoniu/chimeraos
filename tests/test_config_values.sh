@@ -107,6 +107,8 @@ assert_eq "quotes that hold the value together stay" "vim htop|vim htop" "$(echo
 echo "HOSTNAME='box'" > "${F}"
 assert_eq "no room in /tmp: refused, not loaded as an empty one" "1 before" \
     "$( ( HOSTNAME=before LOG_FILE=/dev/null; trap '' XFSZ; ulimit -f 0; rc=0; config_load "${F}" >/dev/null 2>&1 || rc=$?; echo "${rc} ${HOSTNAME}" ) )"
+assert_eq "…and --resume is told that it is not the file" "2" \
+    "$( ( LOG_FILE=/dev/null; trap '' XFSZ; ulimit -f 0; rc=0; config_is_safe "${F}" >/dev/null 2>&1 || rc=$?; echo "${rc}" ) )"
 for _f in "${SCRIPT_DIR}"/presets/*.conf; do
     [[ -f "${_f}" ]] || continue
     assert_eq "the example $(basename "${_f}")" "0" "$( ( rc=0; config_load "${_f}" >/dev/null 2>&1 || rc=$?; echo "${rc}" ) )"
