@@ -129,6 +129,7 @@ tests/                  — test_config, test_config_values, test_disk, test_dua
 - `chimera-chroot` — automatycznie montuje pseudo-FS
 - `genfstab -U /` — generowanie fstab z UUID
 - `update-initramfs -c -k all` — generowanie initramfs
+- **Hibernacja:** elogind widzi partycję wymiany i odpowiada `CanHibernate: yes`, ale bez `resume=` komputer nie zasypia (zmierzone 31.12.2026). `_hibernation_param` daje `resume=UUID=` partycji wymiany bez LUKS, a w każdym innym układzie `noresume`, które elogind czyta i hibernacji nie proponuje. GRUB: `GRUB_CMDLINE_LINUX`; systemd-boot: `SD_BOOT_CMDLINE` w `/etc/default/systemd-boot`, bo tylko to czyta `gen-systemd-boot`, także przy nowym jądrze (`/etc/cmdline.d` nie czyta)
 - `update-grub` — regeneracja konfiguracji GRUB
 - `gen-systemd-boot` — generacja wpisow systemd-boot
 - Turnstile — manager sesji uzytkownika (PipeWire, etc.)
