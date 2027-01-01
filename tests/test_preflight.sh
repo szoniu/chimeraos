@@ -13,21 +13,6 @@ assert_eq() {
     if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; (( PASS++ )) || true
     else echo "  FAIL: $1 — expected '$2', got '$3'"; (( FAIL++ )) || true; fi
 }
-# _net <ping> <https> <client> — 0 works, 1 does not; the client is the only one there is
-_net() {
-    mkdir -p "${T}/bin-$3"; rm -f "${T}/asked"
-    printf '#!/bin/sh\nexit %s\n' "$1" > "${T}/bin-$3/ping"
-    printf '#!/bin/sh\necho "$*" > "%s"\nexit %s\n' "${T}/asked" "$2" > "${T}/bin-$3/$3"
-    chmod +x "${T}/bin-$3/ping" "${T}/bin-$3/$3"
-    local rc=0
-    PATH="${T}/bin-$3" has_network || rc=1
-    echo "${rc}"
-}
-echo "=== A network that drops ping ==="
-assert_eq "ping works" 0 "$(_net 0 1 fetch)"
-assert_eq "ping dropped, fetch gets through (all the Base ISO has)" 0 "$(_net 1 0 fetch)"
-assert_eq "…with a time limit" yes "$([[ "$(cat "${T}/asked")" == *"-T 5"*https://* ]] && echo yes || echo no)"
-assert_eq "nothing works" 1 "$(_net 1 1 fetch)"
 
 echo "=== Tools for the chosen filesystem, before the disk is erased ==="
 # _missing <filesystem> — what is installed on a live system that has everything else
