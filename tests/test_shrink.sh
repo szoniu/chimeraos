@@ -129,8 +129,9 @@ disk_plan_shrink
 plan_text=$(_get_plan_text)
 assert_contains "NTFS plan has NTFS shrink" "Shrink NTFS" "${plan_text}"
 assert_contains "NTFS plan has partition resize" "Resize partition" "${plan_text}"
-assert_contains "NTFS plan has partprobe" "Re-read" "${plan_text}"
-assert_eq "NTFS plan action count" "3" "${#DISK_ACTIONS[@]}"
+# disk_execute_plan does it after every sfdisk, and as an action it could fail with no way on
+assert_eq "no plan reads the table again by itself" "0" "$(grep -c "Re-read" <<< "${plan_text}" || true)"
+assert_eq "NTFS plan action count" "2" "${#DISK_ACTIONS[@]}"
 
 echo ""
 echo "=== Test: disk_plan_shrink (ext4) ==="
@@ -146,7 +147,7 @@ plan_text=$(_get_plan_text)
 assert_contains "ext4 plan has e2fsck" "Check ext4" "${plan_text}"
 assert_contains "ext4 plan has resize2fs" "Shrink ext4" "${plan_text}"
 assert_contains "ext4 plan has partition resize" "Resize partition" "${plan_text}"
-assert_eq "ext4 plan action count" "4" "${#DISK_ACTIONS[@]}"
+assert_eq "ext4 plan action count" "3" "${#DISK_ACTIONS[@]}"
 
 echo ""
 echo "=== Test: disk_plan_shrink (btrfs) ==="
@@ -161,7 +162,7 @@ disk_plan_shrink
 plan_text=$(_get_plan_text)
 assert_contains "btrfs plan has btrfs shrink" "btrfs" "${plan_text}"
 assert_contains "btrfs plan has partition resize" "Resize partition" "${plan_text}"
-assert_eq "btrfs plan action count" "3" "${#DISK_ACTIONS[@]}"
+assert_eq "btrfs plan action count" "2" "${#DISK_ACTIONS[@]}"
 
 echo ""
 echo "=== Test: disk_plan_dualboot with SHRINK_PARTITION ==="
