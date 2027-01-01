@@ -309,6 +309,8 @@ screen_progress() {
         echo "" >/dev/tty
     fi
 
+    maybe_exec 'before_install'
+
     for entry in "${INSTALL_PHASES[@]}"; do
         local phase_name phase_desc
         IFS='|' read -r phase_name phase_desc <<< "${entry}"
@@ -348,6 +350,8 @@ screen_progress() {
         _execute_phase "${phase_name}" "${phase_desc}"
     done
 
+    maybe_exec 'after_install'
+
     unset LIVE_OUTPUT
 
     dialog_msgbox "Installation Complete" \
@@ -386,7 +390,7 @@ _execute_phase() {
     local phase_desc="$2"
 
     einfo "=== Phase: ${phase_desc} ==="
-    maybe_exec "before_${phase_name}"
+    if [[ "${phase_name}" != "disks" ]]; then maybe_exec "before_${phase_name}"; fi   # that one below
 
     case "${phase_name}" in
         preflight)
@@ -400,6 +404,9 @@ _execute_phase() {
                 # After preflight: only now are all the tools for looking there
                 _refuse_used_root
                 _confirm_over_finished
+                # Not before somebody has agreed to losing what is on the disk, and never on one that is
+                # kept: what a hook does to get a disk ready would be done to the installation on it
+                maybe_exec 'before_disks'
                 disk_execute_plan
             fi
             mount_filesystems
