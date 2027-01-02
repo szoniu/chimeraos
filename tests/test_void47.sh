@@ -119,6 +119,19 @@ assert_eq "…whichever phase it was: a kernel lies there too, with systemd-boot
 assert_eq "a sync that knows no -f is no error" "0  bootloader" "$(_esp_sync "sync: unrecognized option: f")"
 assert_eq "nothing wrong: nothing said" "0  bootloader" "$(_esp_sync "")"
 
+# The sync of this live medium ends with 0 whatever the device says (measured), so the one who
+# writes has to be told: the EFI partition is mounted with -o sync, by everybody who mounts it
+_esp_mounts() ( # <already mounted: yes|no> <function that mounts it>
+    MOUNTPOINT="${T}/esp-mnt" ESP_PARTITION=/dev/x1 ROOT_PARTITION=/dev/x2 FILESYSTEM=ext4 SWAP_TYPE=zram LUKS_ENABLED=no DRY_RUN=0; mkdir -p "${MOUNTPOINT}/etc/default"
+    mountpoint() { [[ "${*: -1}" == "${MOUNTPOINT}" || "${there}" == yes ]]; }; there="$1"; mount() { echo "mount $*" >&3; }
+    try() { shift; "$@"; }; apk_install() { :; }; chroot_exec() { exit 0; }; _keep_mounts_here() { :; }; same_device() { return 0; }; findmnt() { :; }; blkid() { :; }; chmod() { :; }
+    "$2" 3>&1 >/dev/null 2>&1 | grep -E '/dev/x1|remount' | sed "s|${MOUNTPOINT}||" )
+for _m in "disk.sh:mount_filesystems" "bootloader.sh:_install_grub"; do
+    source "${LIB_DIR}/${_m%:*}"
+    assert_eq "${_m#*:}: with sync" "mount -o sync /dev/x1 /boot/efi" "$(_esp_mounts no "${_m#*:}" || true)"
+done
+assert_eq "mounted by somebody before: made so" "mount -o remount,sync /boot/efi" "$(_esp_mounts yes mount_filesystems || true)"
+
 echo "=== What was left out is said at the end ==="
 # It was written down, and nobody ever read it: the last window spoke of a success
 _end() {
@@ -139,7 +152,7 @@ _mounted() {
       mount_filesystems >/dev/null 2>&1 || true; sed "s|${T}||; s|.*/dev/x1 .*|ESP again|" "${T}/mounts" | paste -sd'|' - )
 }
 assert_eq "it is kept out of other namespaces, and so is the ESP" "umount /mnt/boot/efi|--make-rprivate /mnt|ESP again" "$(_mounted shared)"
-assert_eq "nobody else has it: the ESP stays as it is" "--make-rprivate /mnt" "$(_mounted private)"
+assert_eq "nobody else has it: the ESP stays where it is" "--make-rprivate /mnt|-o remount,sync /mnt/boot/efi" "$(_mounted private)"
 
 echo ""
 echo "=== Results ==="
