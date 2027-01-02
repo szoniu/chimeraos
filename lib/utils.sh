@@ -160,6 +160,32 @@ _tool_to_pkg() {
     esac
 }
 
+# shrink_tool <filesystem> — The program that makes such a filesystem smaller
+shrink_tool() {
+    case "$1" in
+        ntfs)  echo ntfsresize ;;
+        ext4)  echo resize2fs ;;
+        btrfs) echo mkfs.btrfs ;;   # comes with btrfs(8)
+    esac
+}
+
+# get_shrink_tool <filesystem> — Is that program here? If not, install it; 1 when that fails.
+# The live medium has no ntfsresize, and Windows is what usually is to be shrunk. Tried once for
+# every filesystem (_NO_SHRINK_TOOL): a Windows has several NTFS partitions.
+_NO_SHRINK_TOOL=""
+get_shrink_tool() {
+    local tool package
+    tool=$(shrink_tool "$1")
+    if command -v "${tool}" &>/dev/null; then return 0; fi
+    if [[ "${DRY_RUN:-0}" == "1" || " ${_NO_SHRINK_TOOL} " == *" $1 "* ]]; then return 1; fi
+    package=$(_tool_to_pkg "${tool}")
+    dialog_infobox "Shrink a Partition" "Installing ${package}, which the live medium does not have..." || true
+    apk add --no-interactive "${package}" < /dev/null >> "${LOG_FILE}" 2>&1 || true
+    if command -v "${tool}" &>/dev/null; then return 0; fi
+    _NO_SHRINK_TOOL+=" $1"
+    return 1
+}
+
 # ensure_dependencies — Install missing tools automatically via apk
 ensure_dependencies() {
     local -a required_tools=(
@@ -183,14 +209,12 @@ ensure_dependencies() {
     command -v whiptail &>/dev/null && has_dialog=1
     command -v gum &>/dev/null && has_dialog=1
 
-    # To make somebody else's partition smaller. The live medium has no ntfsresize, and without it
-    # the wizard left a Windows out without a word, and --install stopped at "command not found".
-    local to_shrink=""
-    if [[ -n "${SHRINK_PARTITION:-}" ]]; then to_shrink="TYPE=\"${SHRINK_PARTITION_FSTYPE:-}\""
-    elif [[ "${MODE:-}" == "full" ]]; then to_shrink=$(blkid 2>/dev/null) || to_shrink=""; fi
-    if [[ "${to_shrink}" == *'TYPE="ext4"'* ]]; then required_tools+=(resize2fs); fi
-    if [[ "${to_shrink}" == *'TYPE="ntfs"'* ]]; then required_tools+=(ntfsresize); fi
-    if [[ "${to_shrink}" == *'TYPE="btrfs"'* ]]; then required_tools+=(mkfs.btrfs); fi
+    # A file that says what to shrink; the wizard gets the program by itself (get_shrink_tool)
+    if [[ -n "${SHRINK_PARTITION:-}" ]]; then
+        local shrink_with
+        shrink_with=$(shrink_tool "${SHRINK_PARTITION_FSTYPE:-}")
+        if [[ -n "${shrink_with}" ]]; then required_tools+=("${shrink_with}"); fi
+    fi
 
     local -a missing_tools=()
     local -a missing_pkgs=()

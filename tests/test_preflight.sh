@@ -28,9 +28,8 @@ assert_eq "ext4: nothing to install" "" "$(_missing ext4)"
 assert_eq "--resume: btrfs, the filesystem is not known yet" "add btrfs-progs" "$(_mode=resume _missing "" | sed 's/--no-interactive //')"
 # The medium has no ntfsresize: the wizard left a Windows out without a word, --install stopped at "command not found"
 _add() { sed 's/--no-interactive //'; }
-assert_eq "the wizard, NTFS on some disk: what it takes to shrink it" "add ntfs-3g" "$(_mode=full ON_DISK=ntfs _missing "" | _add)"
-assert_eq "…ext4" "add e2fsprogs" "$(_mode=full ON_DISK=ext4 _missing "" | _add)"
-assert_eq "…neither: nothing" "" "$(_mode=full _missing "" | _add)"
+# The wizard gets it by itself (get_shrink_tool): this runs only after it, where an NTFS stick must not stop anything
+assert_eq "after the wizard, NTFS on some disk and nothing to shrink: nothing" "" "$(_mode=full ON_DISK=ntfs _missing "" | _add)"
 assert_eq "a file that says what to shrink" "add ntfs-3g" "$(SHRINK_PARTITION=/dev/x2 SHRINK_PARTITION_FSTYPE=ntfs _missing ext4 | _add)"
 assert_eq "…btrfs" "add btrfs-progs" "$(SHRINK_PARTITION=/dev/x2 SHRINK_PARTITION_FSTYPE=btrfs _missing ext4 | _add)"
 assert_eq "…nothing to shrink: nothing" "" "$(ON_DISK=ntfs _missing ext4 | _add)"
