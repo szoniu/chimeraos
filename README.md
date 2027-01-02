@@ -184,6 +184,7 @@ W każdym innym układzie (zram, brak wymiany, LUKS) w linii jądra stoi `noresu
 - ESP nigdy nie jest formatowany przy reuse
 - GRUB + os-prober automatycznie widzi Windows
 - Wizard do zmniejszania partycji jesli brak wolnego miejsca (NTFS, ext4, btrfs)
+  **Przed zmniejszaniem zrob kopie danych.** Zmniejszanie przenosi pliki, a przerwane w trakcie (brak pradu) moze je uszkodzic, przede wszystkim na NTFS. Windowsa bezpieczniej zmniejszyc w nim samym (Zarzadzanie dyskami) i dac instalatorowi wolne miejsce; partycji z BitLockerem inaczej sie nie da.
 - Ostrzezenia o istniejacych OS-ach na wybranych partycjach
 
 ## Presety
