@@ -883,6 +883,21 @@ _keep_mounts_here() {
     mount "--make-${1:-}private" "${MOUNTPOINT}" 2>/dev/null || ewarn "Other programs of the live medium can keep the disk busy"
 }
 
+# _mount_esp <directory> — The EFI partition, with every write going to the disk at once
+#
+# The sync of this live medium ends with 0 whatever the device says (measured with one that
+# refuses writes), so a boot loader that was not written looked fine. Mounted like this, the
+# program that writes is told, and the step fails.
+_mount_esp() {
+    local where="${1#"${MOUNTPOINT}"}"
+    if mountpoint -q "$1" 2>/dev/null; then
+        einfo "ESP już zamontowany w ${where}"
+        mount -o remount,sync "$1" || ewarn "Write errors of the EFI partition may go unnoticed: it cannot be remounted with sync"
+    else
+        try "Mounting ESP at ${where}" mount -o sync "${ESP_PARTITION}" "$1"
+    fi
+}
+
 mount_filesystems() {
     einfo "Mounting filesystems..."
 
@@ -1027,11 +1042,7 @@ mount_filesystems() {
     local _esp_mp="${MOUNTPOINT}/boot/efi"
     [[ "${BOOTLOADER_TYPE:-grub}" == "systemd-boot" ]] && _esp_mp="${MOUNTPOINT}/boot"
     mkdir -p "${_esp_mp}"
-    if ! mountpoint -q "${_esp_mp}" 2>/dev/null; then
-        try "Mounting ESP at ${_esp_mp#"${MOUNTPOINT}"}" mount "${ESP_PARTITION}" "${_esp_mp}"
-    else
-        einfo "ESP już zamontowany w ${_esp_mp#"${MOUNTPOINT}"}"
-    fi
+    _mount_esp "${_esp_mp}"
 
     # Activate swap if partition
     if [[ "${SWAP_TYPE:-}" == "partition" && -n "${SWAP_PARTITION:-}" ]]; then

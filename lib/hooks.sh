@@ -20,6 +20,16 @@ _run_hook() {
     )
 }
 
+# hook_exists <name> — Would maybe_exec run anything?
+hook_exists() {
+    local f
+    if [[ -f "${HOOKS_DIR}/$1.sh" && -x "${HOOKS_DIR}/$1.sh" ]]; then return 0; fi
+    for f in "${HOOKS_DIR}/$1"/*.sh; do
+        if [[ -f "${f}" && -x "${f}" ]]; then return 0; fi
+    done
+    return 1
+}
+
 # maybe_exec — Execute a hook if it exists
 maybe_exec() {
     local hook_name="$1"

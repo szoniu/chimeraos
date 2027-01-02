@@ -451,11 +451,9 @@ main() {
                     fi
 
                     if [[ ${infer_rc} -eq 0 ]]; then
-                        _adopt_found_installation
-                        resume_adopt_swap
                         SWAP_TYPE="${SWAP_TYPE:-zram}"   # not known: what the wizard offers first
                         export SWAP_TYPE
-                        config_save "${CONFIG_FILE}"
+                        _adopt_found_installation
                         if ! checkpoint_reached "users"; then require_account "The interrupted installation"; fi
 
                         local inferred_summary=""
