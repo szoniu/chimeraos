@@ -114,6 +114,7 @@ echo "=== Test: disk_get_partition_used_mib (DRY_RUN) ==="
 _DRY_RUN_PART_USED_MIB=51200
 result=$(disk_get_partition_used_mib "/dev/sda2" "ntfs")
 assert_eq "Partition used returns dry-run value" "51200" "${result}"
+unset _DRY_RUN_PART_USED_MIB   # below this is the space the plans would have to leave
 
 echo ""
 echo "=== Test: disk_plan_shrink (NTFS) ==="
@@ -131,7 +132,7 @@ assert_contains "NTFS plan has NTFS shrink" "Shrink NTFS" "${plan_text}"
 assert_contains "NTFS plan has partition resize" "Resize partition" "${plan_text}"
 # disk_execute_plan does it after every sfdisk, and as an action it could fail with no way on
 assert_eq "no plan reads the table again by itself" "0" "$(grep -c "Re-read" <<< "${plan_text}" || true)"
-assert_eq "NTFS plan action count" "2" "${#DISK_ACTIONS[@]}"
+assert_eq "NTFS plan action count" "3" "${#DISK_ACTIONS[@]}"
 
 echo ""
 echo "=== Test: disk_plan_shrink (ext4) ==="
