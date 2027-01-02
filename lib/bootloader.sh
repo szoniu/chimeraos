@@ -59,6 +59,20 @@ _ensure_efi_entry() {
         chroot_exec "efibootmgr -q -c -d '$(whole_disk_of "${ESP_PARTITION}")' -p ${number} -L chimera -l '${loader}'"
 }
 
+# _hibernation_param — Where the start looks for a saved session: resume=, or noresume
+#
+# elogind sees a swap partition and offers hibernation. Without resume= it then fails, and
+# with noresume it knows that nothing would come back: the desktop does not offer it, nor
+# choose it by itself on an empty battery. Not next to an encrypted system: the key to it
+# would lie in the open.
+_hibernation_param() {
+    local uuid=""
+    if [[ "${SWAP_TYPE:-}" == "partition" && -n "${SWAP_PARTITION:-}" && "${LUKS_ENABLED:-no}" != "yes" ]]; then
+        uuid=$(get_uuid "${SWAP_PARTITION}") || uuid=""
+    fi
+    if [[ -n "${uuid}" ]]; then echo "resume=UUID=${uuid}"; else echo "noresume"; fi
+}
+
 # _install_grub — Install GRUB for x86_64 EFI
 _install_grub() {
     einfo "Installing GRUB bootloader..."
@@ -93,11 +107,16 @@ GRUB_DISTRIBUTOR=\"Chimera\"
 GRUB_CMDLINE_LINUX_DEFAULT=\"${default_params}\"
 GRUBEOF"
 
+    local resume
+    resume=$(_hibernation_param)
+    if [[ "${LUKS_ENABLED:-no}" != "yes" ]]; then
+        chroot_exec "echo 'GRUB_CMDLINE_LINUX=\"${resume}\"' >> /etc/default/grub"
+    fi
     if [[ "${LUKS_ENABLED:-no}" == "yes" ]]; then
         chroot_exec "cat >> /etc/default/grub << 'GRUBEOF'
 
 # LUKS encryption support
-GRUB_CMDLINE_LINUX=\"root=/dev/mapper/cryptroot\"
+GRUB_CMDLINE_LINUX=\"root=/dev/mapper/cryptroot ${resume}\"
 GRUB_ENABLE_CRYPTODISK=y
 GRUBEOF"
     fi
@@ -152,6 +171,12 @@ _install_systemd_boot() {
         chroot_exec "printf '%s\n' '${umpc_cmdline}' > /etc/cmdline.d/10-umpc-rotation.conf"
         einfo "UMPC panel rotation written to /etc/cmdline.d/10-umpc-rotation.conf"
     fi
+
+    # gen-systemd-boot reads it for every entry, also when a new kernel is installed
+    local resume
+    resume=$(_hibernation_param)
+    # No sed -i: the one of Chimera is from BSD and takes the next word for a suffix
+    chroot_exec "mkdir -p /etc/default; f=/etc/default/systemd-boot; touch \$f; { grep -v '^SD_BOOT_CMDLINE=' \$f; echo 'SD_BOOT_CMDLINE=\"${resume}\"'; } > \$f.new; cat \$f.new > \$f; rm -f \$f.new"
 
     # Generate boot entries
     try "Generating boot entries" \
