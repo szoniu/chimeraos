@@ -8,6 +8,7 @@ _opaque_contents() {
     case "$1" in
         crypto_LUKS) echo "encrypted data, possibly a whole system" ;;
         LVM2_member) echo "LVM, possibly a whole system" ;;
+        BitLocker)   echo "BitLocker, probably Windows" ;;
     esac
 }
 
