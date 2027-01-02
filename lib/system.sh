@@ -130,6 +130,8 @@ generate_fstab() {
 _append_genfstab() {
     local printed
     printed=$(genfstab -U "${MOUNTPOINT}") || return 1
+    # The EFI partition is mounted with sync only for the installation (_mount_esp)
+    printed=$(sed -E '/^[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+vfat[[:space:]]/ { s/([[:space:],])sync,/\1/; s/,sync([[:space:]])/\1/; }' <<< "${printed}")
     _fstab_escapes <<< "${printed}" >> "$1"
 }
 

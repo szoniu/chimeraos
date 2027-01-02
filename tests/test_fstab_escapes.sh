@@ -46,6 +46,13 @@ cp "${MOUNTPOINT}/etc/fstab" "${T}/before"; printf '#!/bin/sh\necho half; exit 1
 rc=0; ( PATH="${T}/bin:${PATH}"; _append_genfstab "${MOUNTPOINT}/etc/fstab" ) > /dev/null 2>&1 || rc=$?
 assert_eq "an error, and the file as it was" "1 same" "${rc} $(cmp -s "${T}/before" "${MOUNTPOINT}/etc/fstab" && echo same || echo changed)"
 
+echo "=== What is only for the installation ==="
+# The EFI partition is mounted with sync to hear of write errors, and genfstab copies what it sees
+printf '#!/bin/sh\nprintf "UUID=1 / ext4 rw,sync,noatime 0 1\\nUUID=2 /boot/efi vfat rw,relatime,sync,fmask=0022 0 2\\nUUID=3 /a vfat rw,sync 0 2\\nUUID=4 /b\\tvfat\\tsync,rw 0 2\\n"\n' > "${T}/bin/genfstab"
+: > "${T}/new"; ( PATH="${T}/bin:${PATH}"; _append_genfstab "${T}/new" ) > /dev/null 2>&1
+assert_eq "no sync on the EFI partition of the new system" "rw,relatime,fmask=0022 rw rw" "$(awk '$3 == "vfat" { print $4 }' "${T}/new" | paste -sd' ' -)"
+assert_eq "…what somebody has chosen for another one stays" "rw,sync,noatime" "$(awk '$3 == "ext4" { print $4 }' "${T}/new")"
+
 echo "=== What the tools of the system read from it ==="
 if command -v findmnt &>/dev/null; then
     assert_eq "the mount point" "/srv/my data" "$(findmnt --tab-file "${MOUNTPOINT}/etc/fstab" -n -o TARGET --target "/srv/my data" 2>/dev/null | head -1)"
