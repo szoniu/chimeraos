@@ -8,6 +8,7 @@ _opaque_contents() {
     case "$1" in
         crypto_LUKS) echo "encrypted data, possibly a whole system" ;;
         LVM2_member) echo "LVM, possibly a whole system" ;;
+        BitLocker)   echo "BitLocker, probably Windows" ;;
     esac
 }
 
@@ -78,6 +79,7 @@ Make sure you have a full backup before continuing." || true
         [[ "${pdev}" == "${esp_partition}" ]] && continue
         [[ -z "${pfstype}" ]] && continue
         disk_can_shrink_fstype "${pfstype}" || continue
+        if _is_bitlocker "${pdev}"; then continue; fi     # an old blkid calls it NTFS
 
         # Check resize tools available
         if ! get_shrink_tool "${pfstype}"; then

@@ -4,6 +4,23 @@ source "${LIB_DIR}/protection.sh"
 
 # --- Timezone ---
 
+# _windows_keeps_the_clock — Is there a Windows that starts on this computer?
+#
+# A BitLocker volume alone does not say so: nobody can look into it, and it can be a stick or a
+# disk with data. A Windows that starts has its loader on an EFI partition.
+_windows_keeps_the_clock() {
+    if [[ "${WINDOWS_DETECTED:-0}" != "1" ]]; then return 1; fi
+    if [[ -n "${WINDOWS_ESP:-}" || -d "${MOUNTPOINT}/boot/efi/EFI/Microsoft/Boot" || -d "${MOUNTPOINT}/boot/EFI/Microsoft/Boot" ]]; then return 0; fi
+    local name locked=0
+    for name in "${DETECTED_OSES[@]}"; do
+        case "${name}" in
+            *BitLocker*) locked=1 ;;
+            *Windows*)   return 0 ;;
+        esac
+    done
+    [[ ${locked} -eq 0 ]]
+}
+
 system_set_timezone() {
     local tz="${TIMEZONE:-UTC}"
 
@@ -19,7 +36,7 @@ system_set_timezone() {
         chroot_exec "ln -sf /usr/share/zoneinfo/${tz} /etc/localtime"
 
     # Hardware clock (UTC by default, localtime for dual-boot with Windows)
-    if [[ "${WINDOWS_DETECTED:-0}" == "1" ]]; then
+    if _windows_keeps_the_clock; then
         chroot_exec "echo localtime > /etc/hwclock" || true
         ewarn "Hardware clock set to localtime for Windows dual-boot"
     fi
