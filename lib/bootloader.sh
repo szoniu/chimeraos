@@ -84,7 +84,7 @@ _install_grub() {
     if [[ -n "${ESP_PARTITION:-}" ]] && ! mountpoint -q "${MOUNTPOINT}${efi_dir}" 2>/dev/null; then
         einfo "Re-mounting ESP at ${efi_dir}..."
         mkdir -p "${MOUNTPOINT}${efi_dir}"
-        try "Mounting ESP" mount "${ESP_PARTITION}" "${MOUNTPOINT}${efi_dir}"
+        _mount_esp "${MOUNTPOINT}${efi_dir}"
     fi
 
     # UMPC portrait-panel quirk: fbcon for early console + panel_orientation
@@ -155,7 +155,7 @@ _install_systemd_boot() {
     if [[ -n "${ESP_PARTITION:-}" ]] && ! mountpoint -q "${MOUNTPOINT}/boot" 2>/dev/null; then
         einfo "Re-mounting ESP at /boot..."
         mkdir -p "${MOUNTPOINT}/boot"
-        try "Mounting ESP" mount "${ESP_PARTITION}" "${MOUNTPOINT}/boot"
+        _mount_esp "${MOUNTPOINT}/boot"
     fi
 
     # Install bootloader

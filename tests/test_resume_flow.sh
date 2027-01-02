@@ -117,15 +117,14 @@ assert_eq "worked out, and nobody knows the passwords: asked before going on" "A
 assert_eq "…the same with a config that has none" "ASKED PROGRESS" "$(_order "$(ACCOUNT=: _main 0 /dev/sdb2 "${_asks}")")"
 assert_eq "…the accounts are made already: not asked" "PROGRESS" "$(_order "$(ACCOUNT=: _main 1 /dev/sdb2 "${_asks} infer_config_from_partition() { touch \"\${CHECKPOINT_DIR}/users\"; ROOT_PARTITION=/dev/sdb2 ESP_PARTITION=/dev/sdb1 TARGET_DISK=/dev/sdb SWAP_TYPE=zram; };")")"
 assert_contains "…nobody to ask: stops with the reason" "nobody could log in" "$(ACCOUNT=: _main 1 /dev/sdb2)"
-# Before the fstab phase nothing names the swap partition this installation has made. Taken for
-# zram, it lay there unused.
+# Settings are worked out only with an fstab (the ESP is known from nowhere else), and a swap
+# partition of this installation is in it. One that is not belongs to somebody else, or was
+# left out on purpose.
 _disk() { echo 'infer_config_from_partition() { ROOT_PARTITION=/dev/sdb2 ESP_PARTITION=/dev/sdb1 TARGET_DISK=/dev/sdb; }; lsblk() { case "$*" in
     -nsrpo*) echo "$(_partition_to_disk "${*: -1}") disk" ;;
     *PATH,TYPE,FSTYPE*) printf "%s\n" "/dev/sdb disk" "/dev/sdb1 part vfat" "/dev/sdb2 part ext4" '"$1"' ;;
     *PATH,FSTYPE*) printf "%s\n" "/dev/sdb1 vfat" "/dev/sdb2 ext4" '"$2"' ;; esac; };'; }
-assert_contains "a swap partition next to our root and ESP, and nothing else: it is used" "swap=partition" "$(_main 1 /dev/sdb2 "$(_disk '"/dev/sdb3 part swap"' '"/dev/sdb3 swap"')")"
-assert_contains "…next to somebody else's partition: it may be theirs" "swap=zram" "$(_main 1 /dev/sdb2 "$(_disk '"/dev/sdb3 part swap" "/dev/sdb4 part ntfs"' '"/dev/sdb3 swap"')")"
-assert_contains "…there is none: what the wizard offers first" "swap=zram" "$(_main 1 /dev/sdb2 "$(_disk '' '')")"
+assert_contains "a swap partition the fstab does not name is left alone" "swap=zram" "$(_main 1 /dev/sdb2 "$(_disk '"/dev/sdb3 part swap"' '"/dev/sdb3 swap"')")"
 rm -f "${CONFIG_FILE}"
 out=$(_main 2 "")
 assert_contains "nothing found: stop" "No interrupted installation was found" "${out}"
