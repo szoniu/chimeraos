@@ -65,6 +65,7 @@ Make sure you have a full backup before continuing." || true
     local -a shrink_items=()
     local -a shrink_parts=()
     local -a shrink_fstypes=()
+    local no_tool=""; _NO_SHRINK_TOOL=""
 
     while IFS= read -r line; do
         [[ -z "${line}" ]] && continue
@@ -72,18 +73,17 @@ Make sure you have a full backup before continuing." || true
         read -r pname psize pfstype plabel <<< "${line}"
         local pdev="/dev/${pname}"
 
-        # Skip disk itself, ESP, and unshrinkable filesystems
-        [[ "${pdev}" == "${disk}" ]] && continue
+        # Skip what is not a partition (the disk, an open container, a RAID), ESP, and unshrinkable filesystems
+        _partition_number "${pdev}" "${disk}" >/dev/null || continue
         [[ "${pdev}" == "${esp_partition}" ]] && continue
         [[ -z "${pfstype}" ]] && continue
         disk_can_shrink_fstype "${pfstype}" || continue
 
         # Check resize tools available
-        case "${pfstype}" in
-            ntfs) command -v ntfsresize >/dev/null 2>&1 || continue ;;
-            ext4) command -v resize2fs >/dev/null 2>&1 || continue ;;
-            btrfs) command -v btrfs >/dev/null 2>&1 || continue ;;
-        esac
+        if ! get_shrink_tool "${pfstype}"; then
+            no_tool+="\n  ${pdev} (${psize} ${pfstype}): $(_tool_to_pkg "$(shrink_tool "${pfstype}")")"
+            continue
+        fi
 
         local desc="${psize} ${pfstype}"
         [[ -n "${plabel}" ]] && desc+=" \"${plabel}\""
@@ -97,6 +97,13 @@ Make sure you have a full backup before continuing." || true
         shrink_parts+=("${pdev}")
         shrink_fstypes+=("${pfstype}")
     done < <(lsblk -lno NAME,SIZE,FSTYPE,LABEL "${disk}" 2>/dev/null | tail -n +2)
+
+    if [[ -n "${no_tool}" ]]; then
+        dialog_msgbox "Left Out" \
+            "These partitions could be shrunk, but a package for it is missing and could not be installed (see ${LOG_FILE}). Is there a network?\n${no_tool}" || true
+        # "No shrinkable partitions" right after that would be the opposite
+        if [[ ${#shrink_items[@]} -eq 0 ]]; then return "${TUI_BACK}"; fi
+    fi
 
     if [[ ${#shrink_items[@]} -eq 0 ]]; then
         dialog_msgbox "Cannot Shrink" \

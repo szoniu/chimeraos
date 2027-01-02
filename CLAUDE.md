@@ -38,7 +38,7 @@ lib/
 ├── dialog.sh           — Wrapper gum/dialog/whiptail, primitives, wizard runner, bundled gum extraction
 ├── config.sh           — config_save/load/set/get/dump/diff (${VAR@Q}), validate_config()
 ├── hardware.sh         — detect_cpu/gpu(multi-GPU/hybrid)/disks/esp/installed_oses, detect_asus_rog, detect_bluetooth/fingerprint/thunderbolt/sensors/webcam/wwan, serialize/deserialize_detected_oses, get_hardware_summary()
-├── disk.sh             — Dwufazowe: plan -> execute, mount/unmount, LUKS, shrink helpers (disk_plan_shrink via parted)
+├── disk.sh             — Dwufazowe: plan -> execute, mount/unmount, LUKS, shrink helpers (disk_plan_shrink via sfdisk -N)
 ├── bootstrap.sh        — chimera-bootstrap, apk_install, apk_update
 ├── chroot.sh           — chimera-chroot wrapper, bind mounts, DNS
 ├── system.sh           — timezone, hostname, keymap, fstab, kernel, networking, users
@@ -180,8 +180,12 @@ Opt-in in `tui/extra_packages.sh` checklist (visible only when detected):
 When dual-boot selected and not enough free space, `_shrink_wizard()` in `tui/disk_select.sh` offers to shrink an existing partition:
 - Supported: NTFS, ext4, btrfs (XFS cannot be shrunk)
 - Safety: 1 GiB margin, minimum CHIMERA_MIN_SIZE_MIB (8 GiB)
-- Helpers in `lib/disk.sh`: `disk_get_free_space_mib()`, `disk_plan_shrink()` (uses `parted resizepart`)
+- Helpers in `lib/disk.sh`: `disk_get_free_space_mib()`, `disk_plan_shrink()` (uses `sfdisk -N`)
 
+- **`mount` asks udev what is on a partition** (util-linux 2.42): right after `mkfs` on one that udev knew as empty it ended with "wrong fs type",
+  12 times out of 12 on the medium of NixOS (02.01.2027, ext4 and xfs). So `disk_execute_plan` ends with `udevadm settle`.
+- **The entry in the partition table is cut only after the filesystem has really become smaller** (void#47): `disk_plan_shrink` reads its size back after every resize, a failed action of the shrinking cannot be skipped (`DISK_CRITICAL`, `TRY_NO_CONTINUE=1` in `try`), and btrfs is told which device (`<devid>:<size>`), because a size alone is for its first one, which can be on another disk.
+- **Only a partition of the chosen disk is shrunk** (`_partition_number`): `/dev/md2` and `vg-root2` end in a digit too, and partition 2 would be cut.
 ### Config validation
 
 `validate_config()` in `lib/config.sh` — validates config BEFORE install. Called at entry to `screen_summary()`.

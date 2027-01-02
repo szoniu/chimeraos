@@ -114,6 +114,7 @@ echo "=== Test: disk_get_partition_used_mib (DRY_RUN) ==="
 _DRY_RUN_PART_USED_MIB=51200
 result=$(disk_get_partition_used_mib "/dev/sda2" "ntfs")
 assert_eq "Partition used returns dry-run value" "51200" "${result}"
+unset _DRY_RUN_PART_USED_MIB   # below this is the space the plans would have to leave
 
 echo ""
 echo "=== Test: disk_plan_shrink (NTFS) ==="
@@ -129,7 +130,8 @@ disk_plan_shrink
 plan_text=$(_get_plan_text)
 assert_contains "NTFS plan has NTFS shrink" "Shrink NTFS" "${plan_text}"
 assert_contains "NTFS plan has partition resize" "Resize partition" "${plan_text}"
-assert_contains "NTFS plan has partprobe" "Re-read" "${plan_text}"
+# disk_execute_plan does it after every sfdisk, and as an action it could fail with no way on
+assert_eq "no plan reads the table again by itself" "0" "$(grep -c "Re-read" <<< "${plan_text}" || true)"
 assert_eq "NTFS plan action count" "3" "${#DISK_ACTIONS[@]}"
 
 echo ""
@@ -146,7 +148,7 @@ plan_text=$(_get_plan_text)
 assert_contains "ext4 plan has e2fsck" "Check ext4" "${plan_text}"
 assert_contains "ext4 plan has resize2fs" "Shrink ext4" "${plan_text}"
 assert_contains "ext4 plan has partition resize" "Resize partition" "${plan_text}"
-assert_eq "ext4 plan action count" "4" "${#DISK_ACTIONS[@]}"
+assert_eq "ext4 plan action count" "3" "${#DISK_ACTIONS[@]}"
 
 echo ""
 echo "=== Test: disk_plan_shrink (btrfs) ==="
@@ -161,7 +163,7 @@ disk_plan_shrink
 plan_text=$(_get_plan_text)
 assert_contains "btrfs plan has btrfs shrink" "btrfs" "${plan_text}"
 assert_contains "btrfs plan has partition resize" "Resize partition" "${plan_text}"
-assert_eq "btrfs plan action count" "3" "${#DISK_ACTIONS[@]}"
+assert_eq "btrfs plan action count" "2" "${#DISK_ACTIONS[@]}"
 
 echo ""
 echo "=== Test: disk_plan_dualboot with SHRINK_PARTITION ==="
@@ -244,6 +246,24 @@ rm -f "${tmpfile}"
 
 # Cleanup
 rm -f "${LOG_FILE}"
+
+echo "=== The live medium has no ntfsresize ==="
+# The partition of Windows was left out of the list without a word, which said "NTFS is supported"
+# _without <can it be installed: 0 or 1> — the list, what was asked for, how often it was said, and is "No shrinkable" said too
+_without() { (
+    source "${SCRIPT_DIR}/lib/hardware.sh"; source "${SCRIPT_DIR}/tui/disk_select.sh"; declare -gA DETECTED_OSES=(); DRY_RUN=0
+    D=$(mktemp -d); : > "${D}/said"; : > "${D}/asked"; : > "${D}/list"
+    lsblk() { printf '%s\n' 'vda 40G' 'vda2 30G ntfs Windows' "${MORE:-vda3 1G}"; }
+    _partition_number() { echo 2; }; _is_bitlocker() { return 1; }
+    command() { if [[ "$1" == -v && "$2" == ntfsresize ]]; then [[ -e "${D}/there" ]]; else builtin command "$@"; fi; }
+    apk() { echo "$*" >> "${D}/asked"; [[ "${CAN}" != 0 ]] || : > "${D}/there"; return "${CAN}"; }
+    resize2fs() { :; }; dialog_infobox() { :; }; dialog_msgbox() { printf '%s\n' "$2" >> "${D}/said"; }; dialog_radiolist() { shift; printf '%s|' "$@" > "${D}/list"; return 1; }
+    CAN="$1"; _shrink_wizard /dev/vda /dev/vda1 >/dev/null 2>&1 || true
+    echo "[$(cat "${D}/list")] [$(paste -sd, "${D}/asked")] $(grep -c 'vda2.*ntfs-3g' "${D}/said" || true) $(grep -c 'No shrinkable' "${D}/said" || true)"; rm -rf "${D:?}" ) 2>/dev/null; }
+assert_eq "it is installed, and Windows is on the list" '[/dev/vda2|30G ntfs "Windows"|on|] [add --no-interactive ntfs-3g] 0 0' "$(_without 0)"
+assert_eq "it cannot be (no network): said, with the name of the package, and not denied right after" "[] [add --no-interactive ntfs-3g] 1 0" "$(_without 1)"
+assert_eq "…also when there is something else to choose from" '[/dev/vda3|9G ext4|on|] [add --no-interactive ntfs-3g] 1 0' "$(MORE='vda3 9G ext4' _without 1)"
+assert_eq "three partitions of Windows: tried once" "[] [add --no-interactive ntfs-3g] 1 0" "$(MORE=$'vda3 1G ntfs\nvda4 1G ntfs' _without 1)"
 
 echo ""
 echo "=== Results ==="

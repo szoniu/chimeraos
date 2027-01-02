@@ -54,21 +54,27 @@ try() {
 
         local choice
 
+        # TRY_NO_CONTINUE=1: what comes next would do harm without this step, so it cannot be
+        # skipped. After a filesystem that did not shrink its entry in the table would be cut.
+        local -a skip=("continue" "Skip this step and continue")
+        local hint="  | (c)ontinue" letters="r/s/c/a"
+        if [[ "${TRY_NO_CONTINUE:-0}" == "1" ]]; then skip=() hint="" letters="r/s/a"; fi
+
         if command -v "${DIALOG_CMD:-dialog}" &>/dev/null; then
             # Full dialog UI available
             choice=$(dialog_menu "Command Failed: ${desc}" \
                 "retry"    "Retry the command" \
                 "shell"    "Drop to a shell (type 'exit' to return)" \
-                "continue" "Skip this step and continue" \
+                ${skip[@]+"${skip[@]}"} \
                 "log"      "View last 50 lines of log" \
                 "abort"    "Abort installation") || choice="abort"
         else
             # No dialog (e.g. inside chroot) — simple text menu
             echo "" >&2
             echo "=== FAILED: ${desc} ===" >&2
-            echo "  (r)etry  | (s)hell  | (c)ontinue  | (a)bort" >&2
+            echo "  (r)etry  | (s)hell${hint}  | (a)bort" >&2
             local _reply=""
-            read -r -p "Choice [r/s/c/a]: " _reply < /dev/tty || _reply="a"
+            read -r -p "Choice [${letters}]: " _reply < /dev/tty || _reply="a"
             case "${_reply}" in
                 r*) choice="retry" ;;
                 s*) choice="shell" ;;
@@ -90,6 +96,11 @@ try() {
                 continue
                 ;;
             continue)
+                if [[ "${TRY_NO_CONTINUE:-0}" == "1" ]]; then
+                    ewarn "This step cannot be skipped: ${desc}"
+                    [[ ${_stderr_redirected} -eq 1 ]] && exec 2>>"${LOG_FILE}"
+                    continue
+                fi
                 ewarn "Skipping: ${desc} (user chose to continue)"
                 # Rejestr, żeby pominięcie nie zniknęło razem z logiem.
                 # Faza i tak ustawi checkpoint, więc bez tego niekompletna
@@ -134,7 +145,8 @@ countdown() {
 # Tool-to-package mapping for apk
 _tool_to_pkg() {
     case "$1" in
-        mkfs.ext4)  echo "e2fsprogs" ;;
+        mkfs.ext4|resize2fs) echo "e2fsprogs" ;;
+        ntfsresize) echo "ntfs-3g" ;;
         mkfs.vfat)  echo "dosfstools" ;;
         mkfs.btrfs) echo "btrfs-progs" ;;
         mkfs.xfs)   echo "xfsprogs" ;;
@@ -146,6 +158,32 @@ _tool_to_pkg() {
         chimera-bootstrap) echo "chimera-install-scripts" ;;
         *)          echo "$1" ;;
     esac
+}
+
+# shrink_tool <filesystem> — The program that makes such a filesystem smaller
+shrink_tool() {
+    case "$1" in
+        ntfs)  echo ntfsresize ;;
+        ext4)  echo resize2fs ;;
+        btrfs) echo mkfs.btrfs ;;   # comes with btrfs(8)
+    esac
+}
+
+# get_shrink_tool <filesystem> — Is that program here? If not, install it; 1 when that fails.
+# The live medium has no ntfsresize, and Windows is what usually is to be shrunk. Tried once for
+# every filesystem (_NO_SHRINK_TOOL): a Windows has several NTFS partitions.
+_NO_SHRINK_TOOL=""
+get_shrink_tool() {
+    local tool package
+    tool=$(shrink_tool "$1")
+    if command -v "${tool}" &>/dev/null; then return 0; fi
+    if [[ "${DRY_RUN:-0}" == "1" || " ${_NO_SHRINK_TOOL} " == *" $1 "* ]]; then return 1; fi
+    package=$(_tool_to_pkg "${tool}")
+    dialog_infobox "Shrink a Partition" "Installing ${package}, which the live medium does not have..." || true
+    apk add --no-interactive "${package}" < /dev/null >> "${LOG_FILE}" 2>&1 || true
+    if command -v "${tool}" &>/dev/null; then return 0; fi
+    _NO_SHRINK_TOOL+=" $1"
+    return 1
 }
 
 # ensure_dependencies — Install missing tools automatically via apk
@@ -170,6 +208,13 @@ ensure_dependencies() {
     command -v dialog &>/dev/null && has_dialog=1
     command -v whiptail &>/dev/null && has_dialog=1
     command -v gum &>/dev/null && has_dialog=1
+
+    # A file that says what to shrink; the wizard gets the program by itself (get_shrink_tool)
+    if [[ -n "${SHRINK_PARTITION:-}" ]]; then
+        local shrink_with
+        shrink_with=$(shrink_tool "${SHRINK_PARTITION_FSTYPE:-}")
+        if [[ -n "${shrink_with}" ]]; then required_tools+=("${shrink_with}"); fi
+    fi
 
     local -a missing_tools=()
     local -a missing_pkgs=()
