@@ -70,6 +70,26 @@ assert_eq "by its header" "${T}/locked: BitLocker, a system in it cannot be seen
 assert_eq "in free space next to it: that is what a dual boot is" "" "$(_said dual-boot "" $'/dev/zz disk\n/dev/zz2 part BitLocker')"
 assert_eq "an empty partition: nothing" "" "$(_said auto "" "${T}/blank part")"
 
+echo "=== It is not offered for shrinking ==="
+# An old blkid calls it NTFS, and the wizard went on to the end before the installation refused
+assert_eq "called NTFS, but it is BitLocker: not on the list" "zz3" "$( (
+    lsblk() { printf 'zz disk\nzz2 200G ntfs\nzz3 100G ntfs\n'; }; _partition_number() { echo 2; }; ntfsresize() { :; }; dialog_msgbox() { :; }
+    _is_bitlocker() { [[ "$1" == /dev/zz2 ]]; }; dialog_radiolist() { shift; printf '%s\n' "$@" | grep '^/dev/' | sed 's|/dev/||' | paste -sd' ' - >&3; return 1; }
+    declare -gA DETECTED_OSES=(); _shrink_wizard /dev/zz /dev/zz1 3>&1 >/dev/null 2>&1 ) )"
+
+echo "=== The hardware clock ==="
+# BitLocker can also be a stick or a data disk: a computer without Windows kept its clock in local time
+source "${LIB_DIR}/system.sh"
+# _clock <ESP with the loader of Windows> <what was found>
+_clock() { ( WINDOWS_ESP="$1" WINDOWS_DETECTED=1 MOUNTPOINT="${T}/mnt" TIMEZONE=UTC; declare -gA DETECTED_OSES=(); [[ -z "$2" ]] || DETECTED_OSES[/dev/zz2]="$2"
+    chroot_exec() { [[ "$*" != *localtime\ \>* ]] || echo local >&3; }; system_set_timezone 3>&1 >/dev/null 2>&1 ) | grep . || echo UTC; }
+assert_eq "BitLocker and no loader of Windows anywhere: UTC" "UTC" "$(_clock "" "${_found}")"
+assert_eq "…with it: local time, as Windows wants it" "local" "$(_clock /dev/zz1 "${_found}")"
+mkdir -p "${T}/mnt/boot/efi/EFI/Microsoft/Boot"
+assert_eq "…on the partition the installer has mounted, too" "local" "$(_clock "" "${_found}")"; rm -rf "${T:?}/mnt"
+assert_eq "an open Windows" "local" "$(_clock "" "Windows (system)")"
+assert_eq "only the file says so: as before" "local" "$(_clock "" "")"
+
 echo ""
 echo "=== Results ==="
 echo "Passed: ${PASS}"
